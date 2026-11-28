@@ -67,6 +67,26 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(local_intent("用三变量外推 216 号事件").case_id, "NJU-216-000")
         self.assertIsNone(local_intent("回放 KNMI-001 或 KNMI-002").case_id)
 
+    def test_natural_forecast_questions(self):
+        for text, topic, minutes in (
+            ("未来一小时可能有降雨吗？", "rain", 60),
+            ("接下来半个小时会不会下雨", "rain", 30),
+            ("未来四十五分钟强回波会增强吗", "echo", 45),
+            ("一个半小时内还会有雨吗", "rain", 90),
+            ("这场雨还能持续多久", "rain", None),
+            ("接下来天气怎么样", "rain", None),
+        ):
+            with self.subTest(text=text):
+                intent = local_intent(text)
+                self.assertEqual((intent.action, intent.topic, intent.minutes), ("forecast", topic, minutes))
+                self.assertFalse(intent.live)
+        self.assertTrue(local_intent("南京未来一小时会不会下雨").live)
+        self.assertTrue(local_intent("我这里未来一小时有雨吗").live)
+        self.assertEqual(local_intent("就用 216 号").case_id, "NJU-216-000")
+        self.assertEqual(local_intent("用单变量那个").action, "begin")
+        self.assertEqual(local_intent("KNMI-0010未来会下雨吗").case_id, "KNMI-0010")
+        self.assertEqual(local_intent("两种模型适用场景有什么区别").action, "help")
+
     def test_risk_lifecycle_and_aligned_change(self):
         config = settings(".")
         model = "forecast_njucpol_dualpol"
@@ -195,6 +215,66 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(list(remote.submissions), [turn])
                 history = client.get(f"/api/conversations/{conversation}/events").json()["events"]
                 self.assertIn("reconnecting", [event.get("status") for event in history])
+
+    def test_natural_forecast_resolves_context_and_keeps_model_constraints(self):
+        with TemporaryDirectory() as directory:
+            remote = TestTransport()
+            config = settings(directory)
+            with TestClient(create_app(config, remote)) as client:
+                chat = client.post("/api/conversations").json()["conversation_id"]
+                needs_case = self.turn(client, chat, "未来一小时可能有降雨吗？")
+                reply = self.wait_reply(client, chat, needs_case)["text"]
+                self.assertIn("要用哪个历史个例", reply)
+                self.assertIn("DiffCast", reply)
+                self.assertIn("dBZ, KDP, ZDR", reply)
+                self.assertFalse(remote.submissions)
+                choice = self.turn(client, chat, "那就用双偏振")
+                reply = self.wait_reply(client, chat, choice)["text"]
+                self.assertIn("NJU-216-000", reply)
+                self.assertNotIn("KNMI-001", reply)
+
+            with TestClient(create_app(config, remote)) as client:
+                chosen = self.turn(client, chat, "就用 216 号")
+                result = self.wait_reply(client, chat, chosen)
+                self.assertEqual(result["model"], "forecast_njucpol_dualpol")
+                self.assertIn("一小时", result["text"])
+                self.assertIn("10 个预报帧", result["text"])
+                self.assertIn("地面是否降雨", result["text"])
+                events = client.get(f"/api/conversations/{chat}/events").json()["events"]
+                routing = next(event for event in events if event.get("status") == "routing")
+                self.assertIn("NJU-CPOL", routing["text"])
+                self.assertIn("dBZ、KDP、ZDR", routing["text"])
+
+                followup = self.turn(client, chat, "接下来半小时会不会下雨")
+                reply = self.wait_reply(client, chat, followup)["text"]
+                self.assertIn("30 分钟", reply)
+                self.assertIn("NJU-216-000", reply)
+
+                named_location = self.turn(client, chat, "南京未来一小时会不会下雨")
+                reply = self.wait_reply(client, chat, named_location)["text"]
+                self.assertIn("当地最新观测", reply)
+                self.assertNotIn("起报于第", reply)
+
+                multiple = self.turn(client, chat, "KNMI-001 和 NJU-216-000 未来一小时会下雨吗")
+                self.assertIn("多个个例", self.wait_reply(client, chat, multiple)["text"])
+                unknown = self.turn(client, chat, "KNMI-999 未来一小时会下雨吗")
+                self.assertIn("尚未登记", self.wait_reply(client, chat, unknown)["text"])
+                self.assertEqual(list(remote.submissions), [chosen])
+
+                fresh = client.post("/api/conversations").json()["conversation_id"]
+                ask = self.turn(client, fresh, "我只有反射率，接下来半小时会下雨吗")
+                reply = self.wait_reply(client, fresh, ask)["text"]
+                self.assertIn("KNMI-001", reply)
+                self.assertNotIn("NJU-216-000", reply)
+                incompatible = self.turn(client, fresh, "216 号")
+                self.assertIn("不满足", self.wait_reply(client, fresh, incompatible)["text"])
+                self.assertNotIn(incompatible, remote.submissions)
+                selected = self.turn(client, fresh, "KNMI-001")
+                result = self.wait_reply(client, fresh, selected)
+                self.assertEqual(result["model"], "forecast_knmi_dbz")
+                self.assertIn("12 个预报帧", result["text"])
+                self.assertIn("归一化回波", result["text"])
+                self.assertIn("30 分钟", result["text"])
 
 
 if __name__ == "__main__":

@@ -347,7 +347,7 @@ export default function Chat() {
             <form className="composer" onSubmit={submit}>
               <label htmlFor="message" className="sr-only">输入研判请求</label>
               <textarea id="message" value={draft} rows={2} maxLength={2000}
-                placeholder={latest ? "追问预报变化、关注区域或实况…" : "输入个例编号，或询问两种模型的区别…"}
+                placeholder={latest ? "追问降雨线索、回波变化或实况…" : "直接提问，例如未来一小时可能有降雨吗？"}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -357,6 +357,7 @@ export default function Chat() {
                 }} />
               <div className="composer-actions">
                 <div className="quick-actions">
+                  <button type="button" onClick={() => void send("未来一小时可能有降雨吗？")} disabled={busy}>未来一小时会下雨吗？</button>
                   <button type="button" onClick={() => void send("有哪些可用个例？")} disabled={busy}>查看可用个例</button>
                   {latest && <button type="button" onClick={() => void send("推进一帧")} disabled={busy}>推进一帧 <span aria-hidden="true">→</span></button>}
                 </div>
