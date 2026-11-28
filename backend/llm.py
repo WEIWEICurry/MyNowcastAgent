@@ -13,14 +13,19 @@ from .prompts import ASSESS, INTENT, SYSTEM
 
 
 log = logging.getLogger(__name__)
+CASE_REFERENCE = re.compile(r"(?<![a-z0-9-])(?:knmi-\d+|nju-\d+(?:-\d+)?)(?![a-z0-9-])")
 
 
 class Intent(BaseModel):
-    action: Literal["list_cases", "begin", "advance", "status", "result", "observation", "help"]
+    action: Literal["list_cases", "begin", "advance", "forecast", "status", "result", "observation", "help"]
     case_id: str | None = None
     model: Literal["forecast_knmi_dbz", "forecast_njucpol_dualpol"] | None = None
     lead: int | None = Field(default=None, ge=1, le=12)
     observation_frame: int | None = Field(default=None, ge=1, le=20)
+    topic: Literal["rain", "echo"] | None = None
+    minutes: int | None = Field(default=None, ge=1, le=1440)
+    live: bool = False
+    ambiguous_case: bool = False
 
 
 class EvidenceSelection(BaseModel):
@@ -29,18 +34,44 @@ class EvidenceSelection(BaseModel):
 
 
 def case_candidates(text):
-    candidates = set()
+    candidates = {match[0].upper() for match in CASE_REFERENCE.finditer(text)}
     for case_id, case in CASES.items():
-        if case_id.lower() in text or case["source"].lower() in text:
+        if re.search(re.escape(case["source"].lower()) + r"(?!\d)", text):
             candidates.add(case_id)
         if case["domain"] == "KNMI":
             index = int(case_id.split("-")[1])
             alias = (str(index), "一二三"[index - 1])
             if re.search(r"knmi\s*(?:的)?\s*第?\s*(?:" + "|".join(alias) + r")\s*(?:号|个|$)", text):
                 candidates.add(case_id)
-        elif re.search(r"(?<!\d)" + case_id.split("-")[1] + r"\s*号?\s*事件", text):
+        elif re.search(r"(?<!\d)" + case_id.split("-")[1] + r"\s*(?:号|(?:号\s*)?(?:个例|事件))", text):
             candidates.add(case_id)
     return candidates
+
+
+def requested_minutes(text):
+    match = re.search(r"(?<!\d)(\d{1,4}|[一二两三四五六七八九十]+)\s*(?:个\s*)?(小时|钟头|分钟|h\b)", text)
+    if match:
+        number, unit = match.groups()
+        if number.isdecimal():
+            amount = int(number)
+        else:
+            digits = {word: i for i, word in enumerate("零一二三四五六七八九")}
+            digits["两"] = 2
+            if len(number) == 1 and number in digits:
+                amount = digits[number]
+            elif re.fullmatch(r"[一二两三四五六七八九]?十[一二两三四五六七八九]?", number):
+                tens, ones = number.split("十")
+                amount = 10 * (digits[tens] if tens else 1) + digits.get(ones, 0)
+            else:
+                return None
+        value = amount if unit == "分钟" else amount * 60
+        if unit != "分钟" and re.search(r"小时\s*半", text):
+            value += 30
+        return value if 1 <= value <= 1440 else None
+    match = re.search(r"([一二两三1-3])个半小时", text)
+    if match:
+        return {"一": 90, "二": 150, "两": 150, "三": 210, "1": 90, "2": 150, "3": 210}[match[1]]
+    return 30 if "半小时" in text or "半个小时" in text else None
 
 
 def local_intent(message):
@@ -48,10 +79,25 @@ def local_intent(message):
     candidates = case_candidates(text)
     case_id = next(iter(candidates)) if len(candidates) == 1 else None
     model = None
-    if re.search(r"双偏振|三变量|多变量|work2|forecast_njucpol_dualpol", text):
+    if re.search(r"双偏振|三变量|多变量|work2|forecast_njucpol_dualpol|kdp.{0,10}zdr|nju[- ]?cpol", text):
         model = "forecast_njucpol_dualpol"
-    if re.search(r"单变量|diffcast|forecast_knmi_dbz|只用\s*dbz", text):
+    if re.search(r"单变量|diffcast|forecast_knmi_dbz|(?:只用|只有|仅有|仅用|只拿到)\s*(?:dbz|反射率)|反射率单通道|knmi(?!-)", text):
         model = "forecast_knmi_dbz" if model is None else None
+    minutes = requested_minutes(text)
+    rain = re.search(r"降水|降雨|下雨|有雨|没雨|雨量|雨势|雨停|停雨|雨会|雨变|雨.{0,6}(?:持续|继续|停|还下)|[大小暴阵雷]雨|带伞|淋雨", text)
+    future = minutes or re.search(
+        r"未来|接下来|后续|过会|待会|之后|会不会|会有|可能|是否|预计|还会|要下|啥时候|什么时候|多久|走势|趋势|增强|减弱|持续", text
+    )
+    echo = re.search(r"回波|反射率|雷达|强回波", text)
+    place = re.search(
+        r"南京|北京|上海|广州|深圳|杭州|武汉|成都|重庆|西安|苏州|天津|"
+        r"[\u4e00-\u9fff]{2,8}(?:市|县|镇|机场)\s*(?:的)?\s*(?:未来|接下来|过会|今天|今晚|明天|现在|目前|会|下雨|降雨)", text
+    )
+    explicit_live = re.search(r"实时|实际天气|现实中|我这[里边儿]?|我所在", text)
+    replay = re.search(r"回放|历史个例|该个例|这个个例", text)
+    live = bool(explicit_live or (not replay and (place or (
+        not candidates and re.search(r"当地|本地|今天|今晚|明天|出门|下班|带伞", text)
+    ))))
     frame_match = re.search(r"(第|\+)\s*(\d{1,2})\s*帧", text)
     frame = int(frame_match[2]) if frame_match else None
     lead = frame if frame and frame <= 12 else None
@@ -60,6 +106,8 @@ def local_intent(message):
         action = "list_cases"
     elif re.search(r"任务.*(?:进度|状态)|跑完了|还要多久", text):
         action = "status"
+    elif re.search(r"区别|什么场景|适用场景|怎么选模型|模型怎么选", text):
+        action = "help"
     elif re.search(r"(?:推进|前进|下一|再来)(?:到)?\s*(?:一|1)?\s*帧", text):
         action = "advance"
     elif re.search(r"实况|最新观测|回看观测", text):
@@ -67,15 +115,26 @@ def local_intent(message):
         if frame_match and frame_match[1] == "第":
             observation_frame = frame if 1 <= frame <= 20 else None
             lead = None
+    elif (rain and (future or live or re.search(r"有雨|下雨|雨势|降雨吗|降水吗", text))) or (echo and future) or (
+        (future or live) and "天气" in text
+    ):
+        action = "forecast"
     elif lead or re.search(r"为什么|风险变化|研判|上次|总结|复核|预测结果", text):
         action = "result"
     elif re.search(r"怎么|如何|区别|为什么|支持|介绍|是什么", text):
         action = "help"
-    elif case_id or re.search(r"回放|起报|外推|开始监测|^开始", text):
+    elif case_id or re.search(r"回放|起报|外推|开始监测|^开始", text) or (
+        model and re.fullmatch(r"(?:那就|就)?(?:先)?(?:选|用)?\s*(?:双偏振|三变量|单变量|work2|diffcast)(?:那个|模型)?[吧。！! ]*", text)
+    ):
         action = "begin"
     else:
         action = "help"
-    return Intent(action=action, case_id=case_id, model=model, lead=lead, observation_frame=observation_frame)
+    return Intent(
+        action=action, case_id=case_id, model=model, lead=lead, observation_frame=observation_frame,
+        topic=("rain" if rain or "天气" in text else "echo") if action == "forecast" else None,
+        minutes=minutes if action == "forecast" else None, live=live if action == "forecast" else False,
+        ambiguous_case=len(candidates) > 1,
+    )
 
 
 class Analyst:
@@ -115,20 +174,30 @@ class Analyst:
 
     def interpret(self, text, current):
         fallback = local_intent(text)
-        if fallback.action == "observation":
+        if fallback.action == "observation" or fallback.live or (
+            current.get("pending_forecast") and fallback.action == "begin" and (fallback.case_id or fallback.model)
+        ):
             return fallback
         result = self._call("interpret_request", Intent, INTENT, {
             "message": text, "latest": current,
-            "cases": list(CASES), "models": {key: model["description"] for key, model in MODELS.items()},
+            "cases": {key: case["domain"] for key, case in CASES.items()},
+            "models": {key: model["description"] for key, model in MODELS.items()},
         })
         if result is None or (result.case_id and result.case_id not in CASES):
             return fallback
-        if len(case_candidates(text.lower())) > 1:
+        if fallback.ambiguous_case:
             result.case_id = None
+            result.ambiguous_case = True
         elif fallback.case_id:
             result.case_id = fallback.case_id
         if fallback.model:
             result.model = fallback.model
+        if fallback.action == "forecast":
+            result.action = "forecast"
+            result.topic = fallback.topic
+            result.minutes = fallback.minutes or result.minutes
+            if not fallback.case_id and not re.search(r"knmi|nju|样本|个例|事件|编号", text, re.IGNORECASE):
+                result.case_id = None
         return result
 
     def select(self, facts, question):

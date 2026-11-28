@@ -2,6 +2,7 @@ from statistics import fmean
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
+from worker.registry import MODELS
 
 
 Region = Literal["网格左上", "网格右上", "网格左下", "网格右下"]
@@ -128,7 +129,24 @@ REVIEWS = {
 }
 
 
-def reply_from_facts(assessment, result, text, lead, analyst):
+def question_scope(question, result):
+    model = MODELS[result.model]
+    minutes = question.get("minutes")
+    scope = f'本次使用 {model["label"]}，可看未来 {result.horizon} 个预报帧。'
+    if minutes:
+        window = "一小时" if minutes == 60 else f"{minutes} 分钟"
+        scope += f"该个例的帧间隔尚未核验，无法确认这些帧是否覆盖你问的{window}。"
+    if question.get("topic") == "rain":
+        detail = (
+            "Work2 用双偏振观测外推 dBZ，可作为强回波研判的线索。"
+            if result.unit == "dBZ" else
+            "DiffCast 的归一化回波提供了相对强弱和变化趋势。"
+        )
+        scope += f"{detail}判定地面是否降雨或估计雨量还需要额外的降水观测或经校准的估计。"
+    return scope
+
+
+def reply_from_facts(assessment, result, text, lead, analyst, question=None):
     facts = assessment["facts"]
     lead_key = f"lead{lead}" if lead else None
     if lead_key and lead_key not in facts:
@@ -141,9 +159,10 @@ def reply_from_facts(assessment, result, text, lead, analyst):
         review = "next_frame"
     else:
         selected, review = selection.evidence_ids, selection.review
-    ordered = list(dict.fromkeys([lead_key, "risk", *selected, "rule"]))
+    ordered = list(dict.fromkeys([lead_key, "risk", *selected, "peak" if question else None, "rule"]))
     rendered = [facts[key] for key in ordered if key in facts]
     return "\n\n".join([
         f"历史回放风险提示 · {result.case_id} · 起报于第 {result.cutoff} 帧",
+        *([question_scope(question, result)] if question else []),
         *rendered, REVIEWS[review],
     ]), selection is not None

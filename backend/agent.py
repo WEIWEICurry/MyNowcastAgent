@@ -15,11 +15,9 @@ from .remote import RemoteUnavailable
 log = logging.getLogger(__name__)
 
 HELP = (
-    "我可以用历史雷达回放模拟逐帧监测。说“有哪些可用个例”查看范围，"
-    "用“开始回放 KNMI-001”或“用三变量外推 216 号事件”起报。"
-    "随后可以说“推进一帧”“第 5 帧的风险”或“查看最新观测”。\n\n"
-    "DiffCast 使用 6 帧单变量观测，输出 12 帧归一化回波。Work2 使用 10 帧双偏振观测，输出 10 帧 dBZ。"
-    "两者拥有各自的观测数据域。"
+    "可以直接问“未来一小时可能有降雨吗”或“接下来强回波会增强吗”。"
+    "有当前回放时，我会依据最新一次预报回答；否则先请你选一个历史个例。"
+    "随后可以说“推进一帧”更新观测与预报。"
 )
 
 
@@ -60,6 +58,19 @@ def case_list(model_id=None):
     )
 
 
+def model_guidance(model_id=None):
+    return "\n\n".join(
+        f'{model["label"]} · {model["domain"]} 的 {model["history"]} 帧 {", ".join(model["channels"])}'
+        f' → {model["horizon"]} 帧{model["unit"]}。{model["description"]} 可选 {case_list(key)}。'
+        for key, model in MODELS.items() if model_id is None or key == model_id
+    )
+
+
+def route_reason(model):
+    variables = "、".join(model["channels"])
+    return f'该个例是 {model["domain"]} 数据，提供 {model["history"]} 帧 {variables}，可外推 {model["horizon"]} 帧{model["unit"]}。'
+
+
 class Agent:
     def __init__(self, store, settings, analyst, transport, checkpointer):
         self.store = store
@@ -89,7 +100,7 @@ class Agent:
     def parse_intent(self, state):
         context = state["context"]
         intent = self.analyst.interpret(state["turn"]["text"], {
-            key: context[key] for key in ("case_id", "model", "cutoff") if key in context
+            key: context[key] for key in ("case_id", "model", "cutoff", "pending_forecast") if key in context
         })
         return {"intent": intent.model_dump()}
 
@@ -98,12 +109,52 @@ class Agent:
         context = state["context"]
         text = state["turn"]["text"]
         model_id = intent.model
+        active_case = context.get("case_id")
+        pending = context.get("pending_forecast")
+
+        if intent.action == "forecast" and intent.live:
+            return {"outcome": {
+                "reply": "这个工作台使用登记的历史雷达个例。判断你所问地点的实时天气需要当地最新观测和预报。"
+                         "如果想用历史数据演练，可以选一个个例。\n\n" + model_guidance(model_id),
+                "context": {key: value for key, value in context.items() if key != "pending_forecast"},
+            }}
+
+        question = None
+        if intent.action == "forecast":
+            question = {"text": text, "topic": intent.topic or "echo", "minutes": intent.minutes, "lead": intent.lead}
+        elif pending and intent.action == "begin":
+            question = pending["question"]
+            model_id = model_id or pending.get("model")
+
+        if question is not None:
+            use_active = active_case and (model_id is None or model_id == context.get("model"))
+            case_id = intent.case_id or (active_case if use_active else None)
+            if intent.ambiguous_case or case_id not in CASES:
+                reason = "这条消息提到了多个个例，请选其中一个。" if intent.ambiguous_case else (
+                    f"个例 {case_id} 尚未登记，请改用以下个例。" if case_id else
+                    "要用哪个历史个例来研判？可以直接回复个例号。"
+                )
+                return {"outcome": {
+                    "reply": f"{reason}\n\n{model_guidance(model_id)}",
+                    "context": {**context, "pending_forecast": {"question": question, "model": model_id}},
+                }}
+            if case_id == active_case and (model_id is None or model_id == context["model"]):
+                result = ForecastResult.model_validate(context["result"])
+                reply, used_llm = reply_from_facts(
+                    context["assessment"], result, question["text"], question.get("lead"), self.analyst, question,
+                )
+                return {"outcome": {
+                    "reply": reply, "llm": used_llm,
+                    "context": {key: value for key, value in context.items() if key != "pending_forecast"},
+                }}
+            intent.case_id = case_id
+
         if intent.action == "help":
-            return {"outcome": {"reply": HELP}}
+            return {"outcome": {"reply": f"{HELP}\n\n{model_guidance(model_id)}"}}
         if intent.action == "list_cases":
             return {"outcome": {"reply": f"可回放个例 · {case_list(model_id)}。\n\n发送“开始回放”加个例编号即可起报。"}}
         if intent.action in {"status", "result", "observation"}:
-            if not context:
+            if not active_case:
                 return {"outcome": {"reply": "当前会话还没有完成的预报。请选择一个已登记的个例开始回放。"}}
             if intent.action == "status":
                 return {"outcome": {"reply": f'{context["case_id"]} 已起报至第 {context["cutoff"]} 帧。最近完成的任务为 {context["job_id"]}。'}}
@@ -127,7 +178,7 @@ class Agent:
             return {"outcome": {"reply": reply, "llm": used_llm}}
 
         if intent.action == "advance":
-            if not context:
+            if not active_case:
                 return {"outcome": {"reply": "请先开始回放一个个例，再推进观测。"}}
             if intent.case_id and intent.case_id != context["case_id"]:
                 return {"outcome": {"reply": f'当前正在回放 {context["case_id"]}。如需切换，请说“开始回放”并指定新个例。'}}
@@ -149,14 +200,19 @@ class Agent:
                 explanation = f'{case_id} 的数据域或变量不满足该模型的要求。{choice}'
             else:
                 explanation = f"{case_id} 没有唯一兼容的模型。请重新选择个例或明确模型。"
-            return {"outcome": {"reply": explanation}}
+            return {"outcome": {
+                "reply": explanation,
+                **({"context": {**context, "pending_forecast": {"question": question, "model": model_id}}}
+                   if question is not None else {}),
+            }}
         if cutoff is None:
             cutoff = MODELS[model_id]["history"]
         if cutoff > case["frames"]:
             return {"outcome": {"reply": f"{case_id} 已到达第 {case['frames']} 帧，回放结束。你可以复核最近一次研判或切换个例。"}}
         return {"outcome": {"plan": {
             "case_id": case_id, "cutoff": cutoff, "model": model_id,
-            "threshold_dbz": self.settings.threshold_dbz, "restart": intent.action == "begin",
+            "threshold_dbz": self.settings.threshold_dbz, "restart": intent.action != "advance",
+            "question": question,
         }}}
 
     def run_skill(self, model_id):
@@ -186,7 +242,11 @@ class Agent:
         observations = dict(context.get("observations", {})) if continues else {}
         if "observed" in evidence["facts"]:
             observations[str(result.cutoff)] = evidence["facts"]["observed"].replace("最新观测是", "实况为")
-        reply, used_llm = reply_from_facts(evidence, result, state["turn"]["text"], None, self.analyst)
+        question = work.get("question")
+        reply, used_llm = reply_from_facts(
+            evidence, result, question["text"] if question else state["turn"]["text"],
+            question.get("lead") if question else None, self.analyst, question,
+        )
         return {"outcome": {
             "reply": reply, "llm": used_llm,
             "context": {
@@ -213,10 +273,13 @@ class Agent:
             outcome = self._invoke(turn, "new")
             if "plan" in outcome:
                 plan = outcome["plan"]
-                label = MODELS[plan["model"]]["label"]
-                self.store.progress(turn, "submit", plan, "routing", f'已为 {plan["case_id"]} 选择 {label}。')
+                model = MODELS[plan["model"]]
+                self.store.progress(
+                    turn, "submit", plan, "routing",
+                    f'已为 {plan["case_id"]} 选择 {model["label"]}。{route_reason(model)}',
+                )
             else:
-                self.store.finish(turn, outcome["reply"], llm=outcome.get("llm", False))
+                self.store.finish(turn, outcome["reply"], outcome.get("context"), llm=outcome.get("llm", False))
             return
 
         if phase == "submit":
