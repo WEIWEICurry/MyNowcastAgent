@@ -95,7 +95,7 @@ class Agent:
     def events(self, conversation, after):
         events = self.store.events(conversation, after)
         for event in events:
-            if event["kind"] != "assistant" or "forecast" in event:
+            if event["kind"] != "assistant" or (event.get("forecast") or {}).get("frame_interval_minutes"):
                 continue
             if not event["text"].startswith("历史回放风险提示 · "):
                 continue

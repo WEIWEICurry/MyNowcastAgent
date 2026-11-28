@@ -1,4 +1,8 @@
 {
+  "datasets": {
+    "KNMI": {"frame_interval_minutes": 5},
+    "NJU-CPOL": {"frame_interval_minutes": 6}
+  },
   "models": {
     "forecast_knmi_dbz": {
       "label": "DiffCast–SimVP 单变量",

@@ -373,7 +373,7 @@ export default function Chat() {
                 <button className="send" type="submit" disabled={busy || !draft.trim()} aria-label="发送消息">↑</button>
               </div>
             </form>
-            <p className="scope">历史回放用于研究研判，预报时效按帧显示。</p>
+            <p className="scope">历史回放用于研究研判，预报时效相对于起报时刻。</p>
           </div>
         </div>
       </main>

@@ -16,6 +16,7 @@ type ForecastFrame = EchoEvidence & {
 export type StructuredForecast = {
   case_id: string;
   cutoff: number;
+  frame_interval_minutes?: number;
   version: string;
   unit: string;
   threshold: number | null;
@@ -55,6 +56,8 @@ export default function ForecastCard({ data, llm }: { data: StructuredForecast; 
   );
   const selected = frames.find((frame) => frame.lead === selectedLead);
   const focused = frames.find((frame) => frame.lead === focus);
+  const interval = data.frame_interval_minutes;
+  const leadLabel = (lead: number) => interval ? `+${lead * interval} 分钟` : `+${lead} 帧`;
   const axisMax = Math.max(1, Math.ceil(((maxCoverage?.coverage ?? 0) * 100) - 1e-8));
   const unit = data.unit === "dBZ" ? "dBZ" : "归一化强度";
   const statusClass = ["首次触发", "持续关注"].includes(data.status) ? "risk-active" : "";
@@ -62,18 +65,19 @@ export default function ForecastCard({ data, llm }: { data: StructuredForecast; 
     data.unit === "dBZ" ? `阈值 ≥ ${data.threshold} dBZ` : `阈值 ≥ ${data.threshold.toFixed(3)}（归一化）`;
   const region = window?.region ? `主要位于${window.region}。` : "";
   const summary = window
-    ? `+${window.start} 至 +${window.end} 帧持续满足回波关注条件。${region}`
+    ? `${leadLabel(window.start)}至 ${leadLabel(window.end)}持续满足回波关注条件。${region}`
     : data.status === "本次未达条件" ? "预报时段内未出现持续满足回波关注条件的回波。" : data.summary;
 
   return (
     <section className="forecast forecast-report" aria-label="结构化回波研判">
       <header>
         <div className="forecast-head">
-          <h2>{focus ? `+${focus} 帧回波预报` : "历史回放研判"}</h2>
+          <h2>{focus ? `${leadLabel(focus)}回波预报` : "历史回放研判"}</h2>
           <span className={`risk ${statusClass}`}>{data.status}</span>
         </div>
         <div className="forecast-meta">
           <span>{data.case_id} · 第 {data.cutoff} 帧起报 · {frames.length} 个预报帧</span>
+          {interval && <span>未来 {frames.length * interval} 分钟 · 每帧 {interval} 分钟</span>}
           {data.reused && <span>复用已有预报</span>}
         </div>
       </header>
@@ -83,15 +87,15 @@ export default function ForecastCard({ data, llm }: { data: StructuredForecast; 
 
       <dl className="forecast-metrics">
         <div>
-          <dt>{focused ? `+${focused.lead} 帧覆盖` : "预报最大覆盖"}</dt>
+          <dt>{focused ? `${leadLabel(focused.lead)}覆盖` : "预报最大覆盖"}</dt>
           <dd>{percent(focused ? focused.coverage : maxCoverage?.coverage ?? null)}</dd>
           <small>{focused ? `目标第 ${focused.target_frame} 帧` :
-            maxCoverage?.coverage ? `+${maxCoverage.lead} 帧` : maxCoverage ? "各有效帧均为零" : "—"}</small>
+            maxCoverage?.coverage ? leadLabel(maxCoverage.lead) : maxCoverage ? "各有效帧均为零" : "—"}</small>
         </div>
         <div>
-          <dt>{focused ? `+${focused.lead} 帧回波峰值` : "预报回波峰值"}</dt>
+          <dt>{focused ? `${leadLabel(focused.lead)}回波峰值` : "预报回波峰值"}</dt>
           <dd>{peakText(focused ? focused.peak : maxPeak?.peak ?? null, unit)}</dd>
-          <small>{!focused && maxPeak ? `+${maxPeak.lead} 帧 · ` : ""}{unit}</small>
+          <small>{!focused && maxPeak ? `${leadLabel(maxPeak.lead)} · ` : ""}{unit}</small>
         </div>
         <div>
           <dt>{focused ? "主要覆盖区" : "最新观测覆盖"}</dt>
@@ -103,7 +107,7 @@ export default function ForecastCard({ data, llm }: { data: StructuredForecast; 
       <div className="forecast-chart">
         <div className="forecast-chart-heading">
           <h3>逐帧阈值覆盖</h3>
-          <span>{thresholdLabel}</span>
+          <span>{thresholdLabel}{interval ? " · 横轴为起报后分钟数" : ""}</span>
         </div>
         {maxCoverage ? (
           <div className="chart-layout">
@@ -111,21 +115,21 @@ export default function ForecastCard({ data, llm }: { data: StructuredForecast; 
             <div className="chart-series" aria-label="各预报帧的阈值覆盖比例">
               {frames.map((frame) => (
                 <button key={frame.lead} type="button" aria-pressed={frame.lead === selectedLead}
-                  aria-label={`+${frame.lead} 帧，阈值覆盖 ${percent(frame.coverage)}`}
-                  title={`+${frame.lead} 帧 · ${percent(frame.coverage)}`}
+                  aria-label={`${leadLabel(frame.lead)}，阈值覆盖 ${percent(frame.coverage)}`}
+                  title={`${leadLabel(frame.lead)} · ${percent(frame.coverage)}`}
                   onClick={() => selectLead(frame.lead)}>
                   <span className="chart-plot" aria-hidden="true">
                     <span className={`chart-bar ${frame.coverage === null ? "chart-bar-missing" : ""}`}
                       style={frame.coverage === null ? undefined : { height: `${frame.coverage * 10000 / axisMax}%` }} />
                   </span>
-                  <span className="chart-lead">+{frame.lead}</span>
+                  <span className="chart-lead">+{frame.lead * (interval ?? 1)}</span>
                 </button>
               ))}
             </div>
           </div>
         ) : <p className="forecast-empty">当前预报缺少可用的逐帧覆盖数据。</p>}
         {selected && <div className="chart-readout" aria-live="polite">
-          <strong>+{selected.lead} 帧</strong>
+          <strong>{leadLabel(selected.lead)}</strong>
           <span>目标第 {selected.target_frame} 帧</span>
           <span>覆盖 {percent(selected.coverage)}</span>
           <span>峰值 {peakText(selected.peak, unit)}{selected.peak === null ? "" : ` ${unit}`}</span>
@@ -143,7 +147,7 @@ export default function ForecastCard({ data, llm }: { data: StructuredForecast; 
             <thead><tr><th scope="col">预报时效</th><th scope="col">目标帧</th><th scope="col">覆盖</th><th scope="col">峰值（{unit}）</th><th scope="col">主要覆盖区</th></tr></thead>
             <tbody>{frames.map((frame) => (
               <tr key={frame.lead} className={selectedLead === frame.lead ? "frame-selected" : ""}>
-                <th scope="row">+{frame.lead} 帧</th><td>{frame.target_frame}</td><td>{percent(frame.coverage)}</td>
+                <th scope="row">{leadLabel(frame.lead)}</th><td>{frame.target_frame}</td><td>{percent(frame.coverage)}</td>
                 <td>{peakText(frame.peak, unit)}</td><td>{frame.region ?? "—"}</td>
               </tr>
             ))}</tbody>

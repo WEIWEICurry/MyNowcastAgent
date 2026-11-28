@@ -3,6 +3,7 @@ from pathlib import Path
 
 
 CATALOG = json.loads(Path(__file__).with_name("catalog.json").read_text(encoding="utf-8"))
+DATASETS = CATALOG["datasets"]
 MODELS = CATALOG["models"]
 CASES = {case["id"]: case for case in CATALOG["cases"]}
 
