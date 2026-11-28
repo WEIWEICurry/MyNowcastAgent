@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
+import ForecastCard, { type StructuredForecast } from "./forecast-card";
 
 type ChatEvent = {
   id: number;
@@ -15,6 +16,7 @@ type ChatEvent = {
   elapsed_seconds?: number;
   failed?: boolean;
   llm?: boolean;
+  forecast?: StructuredForecast;
 };
 
 type Conversation = { id: string; title: string };
@@ -128,6 +130,7 @@ function TaskDetails({ turn }: { turn: Turn }) {
 }
 
 function Answer({ event }: { event: ChatEvent }) {
+  if (event.forecast) return <ForecastCard data={event.forecast} llm={event.llm} />;
   const blocks = event.text.split(/\n\s*\n/);
   if (!event.version) return <div className={event.failed ? "answer-copy answer-failed" : "answer-copy"}>
     {blocks.map((block, index) => <p key={index}>{block}</p>)}
@@ -222,8 +225,14 @@ export default function Chat() {
 
   useEffect(() => {
     const container = scroll.current;
-    if (container && followScroll.current) container.scrollTop = container.scrollHeight;
-  }, [events.length, sent]);
+    if (!container || !followScroll.current) return;
+    const report = events.at(-1)?.forecast && container.querySelector(".turn:last-child .forecast-report");
+    if (report) {
+      container.scrollTop += report.getBoundingClientRect().top - container.getBoundingClientRect().top - 12;
+    } else {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [events, sent]);
 
   const turns = turnGroups(events);
   const lastTurn = turns.at(-1);

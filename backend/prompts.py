@@ -7,6 +7,7 @@ list_cases 查可用个例。begin 明确开始或直接指定一个个例。adv
 forecast 是关于未来天气或回波的自然问题，即使用户没有说“回放”“外推”或任何模型名。
 例如“未来一小时可能有降雨吗”返回 action=forecast、topic=rain、minutes=60，个例留空。
 “这场雨还会持续多久”“接下来强回波会增强吗”也属于 forecast。用 minutes 表达用户明确问到的时长。
+lead 只记录用户明确问到的预报帧号。分钟或小时无法据此换算成帧。
 用户明确问现实地点、当前日期或实时天气时，设置 live=true。只有用户在说历史个例时才按回放理解当前时刻。
 status 查看任务进度。result 查看已有研判，包括原因、某一预报帧和与上次的变化。
 observation 查询实况，以 observation_frame 表示个例内的帧号；如果用户明确问“+N 帧的实况”，用 lead 表示相对起报帧。

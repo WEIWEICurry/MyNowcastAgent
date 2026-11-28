@@ -140,11 +140,12 @@ class Agent:
                 }}
             if case_id == active_case and (model_id is None or model_id == context["model"]):
                 result = ForecastResult.model_validate(context["result"])
-                reply, used_llm = reply_from_facts(
+                answer = reply_from_facts(
                     context["assessment"], result, question["text"], question.get("lead"), self.analyst, question,
+                    reused=True,
                 )
                 return {"outcome": {
-                    "reply": reply, "llm": used_llm,
+                    **answer,
                     "context": {key: value for key, value in context.items() if key != "pending_forecast"},
                 }}
             intent.case_id = case_id
@@ -174,8 +175,9 @@ class Agent:
                         f"第 {frame} 帧尚无独立记录的观测统计。可查询当前起报帧或已逐帧推进的实况。"
                     )
                 return {"outcome": {"reply": reply}}
-            reply, used_llm = reply_from_facts(context["assessment"], result, text, intent.lead, self.analyst)
-            return {"outcome": {"reply": reply, "llm": used_llm}}
+            return {"outcome": reply_from_facts(
+                context["assessment"], result, text, intent.lead, self.analyst, reused=True,
+            )}
 
         if intent.action == "advance":
             if not active_case:
@@ -243,12 +245,12 @@ class Agent:
         if "observed" in evidence["facts"]:
             observations[str(result.cutoff)] = evidence["facts"]["observed"].replace("最新观测是", "实况为")
         question = work.get("question")
-        reply, used_llm = reply_from_facts(
+        answer = reply_from_facts(
             evidence, result, question["text"] if question else state["turn"]["text"],
             question.get("lead") if question else None, self.analyst, question,
         )
         return {"outcome": {
-            "reply": reply, "llm": used_llm,
+            **answer,
             "context": {
                 "job_id": state["turn"]["id"], "case_id": result.case_id, "model": result.model,
                 "cutoff": result.cutoff, "result": result.model_dump(), "assessment": evidence,
@@ -279,7 +281,10 @@ class Agent:
                     f'已为 {plan["case_id"]} 选择 {model["label"]}。{route_reason(model)}',
                 )
             else:
-                self.store.finish(turn, outcome["reply"], outcome.get("context"), llm=outcome.get("llm", False))
+                self.store.finish(
+                    turn, outcome["reply"], outcome.get("context"), llm=outcome.get("llm", False),
+                    **({"forecast": outcome["forecast"]} if "forecast" in outcome else {}),
+                )
             return
 
         if phase == "submit":
@@ -291,7 +296,10 @@ class Agent:
         status = response["status"]
         if status == "succeeded":
             outcome = self._invoke(turn, "result", remote_result=response["result"])
-            self.store.finish(turn, outcome["reply"], outcome["context"], llm=outcome["llm"], **outcome["details"])
+            self.store.finish(
+                turn, outcome["reply"], outcome["context"], llm=outcome["llm"],
+                **({"forecast": outcome["forecast"]} if "forecast" in outcome else {}), **outcome["details"],
+            )
         elif status == "failed":
             why = "推理超时" if response.get("error") == "inference_timeout" else "远程推理失败"
             self.store.finish(turn, f"{why}。回放仍停在上次已确认的观测帧。任务编号 {turn['id']}。", failed=True)
