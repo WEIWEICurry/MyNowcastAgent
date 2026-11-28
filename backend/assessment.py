@@ -2,7 +2,7 @@ from statistics import fmean
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
-from worker.registry import MODELS
+from worker.registry import CASES, DATASETS, MODELS
 
 
 Region = Literal["网格左上", "网格右上", "网格左下", "网格右下"]
@@ -32,6 +32,13 @@ class ForecastResult(BaseModel):
     threshold: float | None = Field(allow_inf_nan=False)
     observation: Evidence
     frames: list[ForecastFrame]
+
+    @property
+    def frame_interval_minutes(self):
+        return DATASETS[CASES[self.case_id]["domain"]]["frame_interval_minutes"]
+
+    def lead_minutes(self, lead):
+        return self.frame_interval_minutes * lead
 
     @model_validator(mode="after")
     def validate_alignment(self):
@@ -78,7 +85,7 @@ def assess(result, previous, was_active, settings):
         risk_window = {"start": first.lead, "end": last.lead, "region": largest.region}
         location = f"，主要集中在{largest.region}" if largest.region else ""
         facts["risk"] = (
-            f"{label} · {status}。预计从 +{first.lead} 帧至 +{last.lead} 帧连续满足条件"
+            f"{label} · {status}。预计从起报后 {result.lead_minutes(first.lead)} 至 {result.lead_minutes(last.lead)} 分钟连续满足条件"
             f"{location}，其中最大覆盖比例为 {coverage_text(largest)}。"
         )
     else:
@@ -96,13 +103,13 @@ def assess(result, previous, was_active, settings):
     peaks = [frame for frame in result.frames if frame.peak is not None]
     if peaks:
         peak = max(peaks, key=lambda item: item.peak)
-        facts["peak"] = f"预报峰值出现在 +{peak.lead} 帧，为 {peak.peak:.3f} {result.unit}。"
+        facts["peak"] = f"预报峰值出现在起报后 {result.lead_minutes(peak.lead)} 分钟，为 {peak.peak:.3f} {result.unit}。"
     known = [frame for frame in result.frames if frame.coverage is not None]
     if len(known) > 1:
         first, last = known[0], known[-1]
         facts["trend"] = (
-            f"阈值覆盖比例从 +{first.lead} 帧的 {coverage_text(first)} "
-            f"变为 +{last.lead} 帧的 {coverage_text(last)}。"
+            f"阈值覆盖比例从起报后 {result.lead_minutes(first.lead)} 分钟的 {coverage_text(first)} "
+            f"变为起报后 {result.lead_minutes(last.lead)} 分钟的 {coverage_text(last)}。"
         )
     if previous is not None and previous.threshold is not None and previous.threshold == result.threshold:
         by_target = {frame.target_frame: frame.coverage for frame in previous.frames}
@@ -118,7 +125,7 @@ def assess(result, previous, was_active, settings):
             continue
         location = f"，主要在{frame.region}" if frame.region else ""
         facts[f"lead{frame.lead}"] = (
-            f"+{frame.lead} 帧对应目标第 {frame.target_frame} 帧，预报峰值为 "
+            f"起报后 {result.lead_minutes(frame.lead)} 分钟对应目标第 {frame.target_frame} 帧，预报峰值为 "
             f"{frame.peak:.3f} {result.unit}，阈值覆盖比例为 {coverage_text(frame)}{location}。"
         )
     return {
@@ -137,10 +144,18 @@ REVIEWS = {
 def question_scope(question, result):
     model = MODELS[result.model]
     minutes = question.get("minutes")
-    scope = f'本次使用 {model["label"]}，可看未来 {result.horizon} 个预报帧。'
+    interval, horizon = result.frame_interval_minutes, result.lead_minutes(result.horizon)
+    scope = f'本次使用 {model["label"]}，每 {interval} 分钟一帧，最远预报到起报后 {horizon} 分钟（{result.horizon} 个预报帧）。'
     if minutes:
         window = "一小时" if minutes == 60 else f"{minutes} 分钟"
-        scope += f"该个例的帧间隔尚未核验，无法确认这些帧是否覆盖你问的{window}。"
+        if minutes > horizon:
+            scope += f"你问的{window}中，起报后 {horizon} 分钟以后的时段超出本次预报范围。"
+        elif minutes < interval:
+            scope += f"你问的{window}早于首个预报时效。"
+        elif minutes < horizon:
+            scope += f"你问的{window}在预报范围内，下方指标和图表展示整段预报。"
+        else:
+            scope += f"本次预报覆盖你问的{window}。"
     if question.get("topic") == "rain":
         detail = (
             "Work2 用双偏振观测外推 dBZ，可作为强回波研判的线索。"
@@ -159,6 +174,7 @@ def forecast_presentation(assessment, result, lead, recommendation, question=Non
     facts = assessment["facts"]
     return {
         **result.model_dump(include={"case_id", "cutoff", "version", "unit", "threshold", "observation", "frames"}),
+        "frame_interval_minutes": result.frame_interval_minutes,
         "status": assessment["status"],
         "risk_window": assessment.get("risk_window"),
         "summary": facts["risk"],

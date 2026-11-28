@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 import httpx
 from openai import OpenAI
 
-from backend.assessment import ForecastResult, assess, reply_from_facts
+from backend.assessment import ForecastResult, assess, question_scope, reply_from_facts
 from backend.llm import Analyst, local_intent
 from backend.main import create_app
 from backend.remote import RemoteUnavailable
@@ -86,6 +86,20 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(local_intent("用单变量那个").action, "begin")
         self.assertEqual(local_intent("KNMI-0010未来会下雨吗").case_id, "KNMI-0010")
         self.assertEqual(local_intent("两种模型适用场景有什么区别").action, "help")
+
+    def test_dataset_intervals_and_forecast_horizon(self):
+        for model, case, cutoff, interval, frames in (
+            ("forecast_knmi_dbz", "KNMI-001", 6, 5, 12),
+            ("forecast_njucpol_dualpol", "NJU-216-000", 10, 6, 10),
+        ):
+            with self.subTest(case=case):
+                result = ForecastResult.model_validate(make_result(model, case, cutoff))
+                self.assertEqual(result.frame_interval_minutes, interval)
+                self.assertEqual(result.lead_minutes(1), interval)
+                self.assertEqual(result.lead_minutes(frames), 60)
+                self.assertIn("覆盖你问的一小时", question_scope({"minutes": 60}, result))
+                self.assertIn("60 分钟以后的时段超出", question_scope({"minutes": 90}, result))
+                self.assertIn("早于首个预报时效", question_scope({"minutes": 4}, result))
 
     def test_risk_lifecycle_and_aligned_change(self):
         config = settings(".")
@@ -182,6 +196,7 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(reply["risk_status"], "首次触发")
                 report = reply["forecast"]
                 self.assertEqual(len(report["frames"]), 12)
+                self.assertEqual(report["frame_interval_minutes"], 5)
                 self.assertEqual(report["risk_window"], {"start": 1, "end": 12, "region": "网格右上"})
                 self.assertFalse(report["reused"])
 
@@ -196,6 +211,7 @@ class ReplayTests(unittest.TestCase):
                 followup = self.wait_reply(client, conversation, question)
                 self.assertIn("目标第 12 帧", followup["text"])
                 self.assertEqual(followup["forecast"]["focus_lead"], 5)
+                self.assertIn("起报后 25 分钟", followup["text"])
                 self.assertTrue(followup["forecast"]["reused"])
                 with client.app.state.store.connect() as db:
                     for turn_id in (first, question):
@@ -206,6 +222,7 @@ class ReplayTests(unittest.TestCase):
                 history = client.get(f"/api/conversations/{conversation}/events").json()["events"]
                 old_replies = {event["turn_id"]: event for event in history if event["kind"] == "assistant"}
                 self.assertEqual(old_replies[first]["forecast"]["cutoff"], 6)
+                self.assertEqual(old_replies[first]["forecast"]["frame_interval_minutes"], 5)
                 self.assertFalse(old_replies[first]["forecast"]["reused"])
                 self.assertEqual(old_replies[question]["forecast"]["cutoff"], 7)
                 self.assertEqual(old_replies[question]["forecast"]["focus_lead"], 5)
@@ -276,6 +293,8 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(result["model"], "forecast_njucpol_dualpol")
                 self.assertIn("一小时", result["text"])
                 self.assertIn("10 个预报帧", result["text"])
+                self.assertEqual(result["forecast"]["frame_interval_minutes"], 6)
+                self.assertIn("60 分钟", result["forecast"]["scope"])
                 self.assertIn("地面是否降雨", result["text"])
                 events = client.get(f"/api/conversations/{chat}/events").json()["events"]
                 routing = next(event for event in events if event.get("status") == "routing")
@@ -287,6 +306,18 @@ class ReplayTests(unittest.TestCase):
                 self.assertIn("30 分钟", reply["forecast"]["scope"])
                 self.assertEqual(reply["forecast"]["case_id"], "NJU-216-000")
                 self.assertIsNone(reply["forecast"]["focus_lead"])
+                with client.app.state.store.connect() as db:
+                    db.execute(
+                        "UPDATE events SET payload = json_set(json_remove(payload, '$.forecast.frame_interval_minutes'),"
+                        " '$.forecast.scope', ?) WHERE turn = ? AND kind = 'assistant'",
+                        ("旧版帧间隔提示", followup),
+                    )
+                history = client.get(f"/api/conversations/{chat}/events").json()["events"]
+                rebuilt = next(event["forecast"] for event in history
+                               if event["turn_id"] == followup and event["kind"] == "assistant")
+                self.assertEqual(rebuilt["frame_interval_minutes"], 6)
+                self.assertIn("30 分钟", rebuilt["scope"])
+                self.assertNotIn("旧版帧间隔提示", rebuilt["scope"])
 
                 named_location = self.turn(client, chat, "南京未来一小时会不会下雨")
                 reply = self.wait_reply(client, chat, named_location)["text"]
