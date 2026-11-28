@@ -1,0 +1,34 @@
+{
+  "models": {
+    "forecast_knmi_dbz": {
+      "label": "DiffCast–SimVP 单变量",
+      "domain": "KNMI",
+      "channels": ["dBZ"],
+      "preprocessing": "knmi_png_101_pad128_div255",
+      "history": 6,
+      "horizon": 12,
+      "unit": "归一化回波强度",
+      "version": "DiffCast–SimVP ckpt-19780",
+      "description": "KNMI 单变量回波与相对高回波监测，仅支持与训练流程一致的 PNG 观测。"
+    },
+    "forecast_njucpol_dualpol": {
+      "label": "Work2 双偏振",
+      "domain": "NJU-CPOL",
+      "channels": ["dBZ", "KDP", "ZDR"],
+      "preprocessing": "njucpol_event_h5_train_statistics",
+      "history": 10,
+      "horizon": 10,
+      "unit": "dBZ",
+      "version": "Work2 B_best epoch25",
+      "description": "NJU-CPOL 的配准双偏振观测，输出物理单位 dBZ，用于强回波覆盖与持续性研判。"
+    }
+  },
+  "cases": [
+    {"id":"KNMI-001","domain":"KNMI","channels":["dBZ"],"preprocessing":"knmi_png_101_pad128_div255","source":"sample_1","start":0,"frames":18},
+    {"id":"KNMI-002","domain":"KNMI","channels":["dBZ"],"preprocessing":"knmi_png_101_pad128_div255","source":"sample_2","start":0,"frames":18},
+    {"id":"KNMI-003","domain":"KNMI","channels":["dBZ"],"preprocessing":"knmi_png_101_pad128_div255","source":"sample_3","start":0,"frames":18},
+    {"id":"NJU-216-000","domain":"NJU-CPOL","channels":["dBZ","KDP","ZDR"],"preprocessing":"njucpol_event_h5_train_statistics","source":"data_dir_216","start":0,"frames":20},
+    {"id":"NJU-217-000","domain":"NJU-CPOL","channels":["dBZ","KDP","ZDR"],"preprocessing":"njucpol_event_h5_train_statistics","source":"data_dir_217","start":0,"frames":20},
+    {"id":"NJU-218-000","domain":"NJU-CPOL","channels":["dBZ","KDP","ZDR"],"preprocessing":"njucpol_event_h5_train_statistics","source":"data_dir_218","start":0,"frames":20}
+  ]
+}

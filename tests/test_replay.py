@@ -1,0 +1,201 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic, sleep
+import unittest
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+import httpx
+from openai import OpenAI
+
+from backend.assessment import ForecastResult, assess
+from backend.llm import Analyst, local_intent
+from backend.main import create_app
+from backend.remote import RemoteUnavailable
+from backend.settings import Settings
+from worker.registry import CASES, MODELS, compatible
+
+
+def settings(path, key="", model="", base=None):
+    return Settings(Path(path), "radar-user@example.invalid", "/srv/worker.py", key, base, model)
+
+
+def make_result(model_id, case_id, cutoff, coverage=0.02):
+    model = MODELS[model_id]
+    evidence = {"valid_pixels": 10000, "peak": 46.0, "coverage": coverage, "region": "网格右上"}
+    return {
+        "model": model_id, "case_id": case_id, "cutoff": cutoff, "horizon": model["horizon"],
+        "unit": model["unit"], "version": model["version"], "elapsed_seconds": 1.25,
+        "artifact": "forecast.npz", "threshold": 40 if model["unit"] == "dBZ" else 0.15,
+        "observation": evidence,
+        "frames": [
+            {"lead": lead, "target_frame": cutoff + lead, **evidence}
+            for lead in range(1, model["horizon"] + 1)
+        ],
+    }
+
+
+class TestTransport:
+    def __init__(self):
+        self.submissions = {}
+        self.fail_once = False
+        self.broken = False
+
+    def submit(self, job_id, model, case_id, cutoff, threshold):
+        self.submissions[job_id] = (model, case_id, cutoff)
+        if self.fail_once:
+            self.fail_once = False
+            raise RemoteUnavailable()
+        return {"job_id": job_id, "status": "running"}
+
+    def status(self, job_id):
+        if self.broken:
+            return {"job_id": job_id, "status": "failed", "error": "inference_timeout"}
+        return {
+            "job_id": job_id, "status": "succeeded",
+            "result": make_result(*self.submissions[job_id]),
+        }
+
+
+class ReplayTests(unittest.TestCase):
+    def test_model_compatibility(self):
+        self.assertTrue(compatible(CASES["KNMI-001"], MODELS["forecast_knmi_dbz"]))
+        self.assertFalse(compatible(CASES["NJU-216-000"], MODELS["forecast_knmi_dbz"]))
+        broken = {**CASES["NJU-216-000"], "channels": ["dBZ", "ZDR"]}
+        self.assertFalse(compatible(broken, MODELS["forecast_njucpol_dualpol"]))
+        self.assertEqual(local_intent("用三变量外推 216 号事件").case_id, "NJU-216-000")
+        self.assertIsNone(local_intent("回放 KNMI-001 或 KNMI-002").case_id)
+
+    def test_risk_lifecycle_and_aligned_change(self):
+        config = settings(".")
+        model = "forecast_njucpol_dualpol"
+        case = "NJU-216-000"
+        first = ForecastResult.model_validate(make_result(model, case, 10))
+        second = ForecastResult.model_validate(make_result(model, case, 11, 0.03))
+        clear = ForecastResult.model_validate(make_result(model, case, 12, 0))
+        missing = ForecastResult.model_validate(make_result(model, case, 12, None))
+        self.assertEqual(assess(first, None, False, config)["status"], "首次触发")
+        active = assess(second, first, True, config)
+        self.assertEqual(active["status"], "持续关注")
+        self.assertIn("9 个目标帧", active["facts"]["change"])
+        self.assertIn("+1.00", active["facts"]["change"])
+        self.assertFalse(assess(clear, second, True, config)["active"])
+        self.assertEqual(assess(missing, second, True, config)["status"], "证据不足")
+        gaps = make_result(model, case, 10, 0)
+        gaps["frames"][0]["coverage"] = gaps["frames"][2]["coverage"] = 0.02
+        self.assertEqual(assess(ForecastResult.model_validate(gaps), None, False, config)["status"], "本次未达条件")
+
+    def test_deepseek_transport_schema_and_evidence_validation(self):
+        arguments = {"action": "begin", "case_id": "NJU-216-000", "model": "forecast_njucpol_dualpol"}
+
+        def handler(request):
+            payload = json.loads(request.content)
+            self.assertEqual(request.url.path, "/chat/completions")
+            self.assertEqual(payload["model"], "deepseek-v4-flash")
+            self.assertEqual(payload["thinking"], {"type": "disabled"})
+            tool = payload["tool_choice"]["function"]["name"]
+            result = arguments if tool == "interpret_request" else {
+                "evidence_ids": ["invented"], "review": "next_frame",
+            }
+            return httpx.Response(200, json={
+                "id": "local-test", "model": payload["model"], "created": 0, "object": "chat.completion",
+                "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+                    "role": "assistant", "tool_calls": [{
+                        "id": "local-tool", "type": "function",
+                        "function": {"name": tool, "arguments": json.dumps(result)},
+                    }],
+                }}],
+            })
+
+        analyst = Analyst(settings(".", "test-only", "deepseek-v4-flash", "https://api.deepseek.com"))
+        analyst.client.close()
+        with OpenAI(
+            api_key="test-only", base_url="https://api.deepseek.com",
+            http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        ) as client:
+            analyst.client = client
+            self.assertEqual(analyst.interpret("按双偏振分析这场", {}).case_id, "NJU-216-000")
+            self.assertIsNone(analyst.select({"risk": "材料"}, "为什么告警"))
+
+    def turn(self, client, conversation, message, ident=None):
+        ident = ident or uuid4().hex
+        response = client.post(f"/api/conversations/{conversation}/messages", json={
+            "client_message_id": ident, "text": message,
+        })
+        self.assertEqual(response.status_code, 202, response.text)
+        return ident
+
+    def wait_reply(self, client, conversation, turn):
+        until = monotonic() + 15
+        while monotonic() < until:
+            response = client.get(f"/api/conversations/{conversation}/events")
+            for event in response.json()["events"]:
+                if event["turn_id"] == turn and event["kind"] == "assistant":
+                    return event
+            sleep(0.08)
+        self.fail(f"turn did not finish: {response.json()}")
+
+    def test_graph_http_replay_and_duplicate(self):
+        with TemporaryDirectory() as directory:
+            remote = TestTransport()
+            config = settings(directory)
+            with TestClient(create_app(config, remote)) as client:
+                conversation = client.post("/api/conversations").json()["conversation_id"]
+                wrong = self.turn(client, conversation, "用三变量回放 KNMI-001")
+                self.assertIn("不满足", self.wait_reply(client, conversation, wrong)["text"])
+                first = self.turn(client, conversation, "开始回放 KNMI-001")
+                self.turn(client, conversation, "开始回放 KNMI-001", first)
+                reply = self.wait_reply(client, conversation, first)
+                self.assertEqual(reply["cutoff"], 6)
+                self.assertEqual(reply["model"], "forecast_knmi_dbz")
+                self.assertEqual(list(remote.submissions), [first])
+                self.assertEqual(reply["risk_status"], "首次触发")
+
+            with TestClient(create_app(config, remote)) as client:
+                advanced = self.turn(client, conversation, "推进一帧")
+                reply = self.wait_reply(client, conversation, advanced)
+                self.assertEqual(reply["cutoff"], 7)
+                self.assertEqual(reply["risk_status"], "持续关注")
+                self.assertIn("11 个目标帧", reply["text"])
+                question = self.turn(client, conversation, "第 5 帧的风险")
+                self.assertIn("目标第 12 帧", self.wait_reply(client, conversation, question)["text"])
+                observed = self.turn(client, conversation, "查看第 6 帧实况")
+                self.assertIn("实况为第 6 帧", self.wait_reply(client, conversation, observed)["text"])
+                future = self.turn(client, conversation, "查看 +5 帧实况")
+                self.assertIn("第 12 帧实况尚未到达", self.wait_reply(client, conversation, future)["text"])
+                remote.broken = True
+                failed = self.turn(client, conversation, "推进一帧")
+                self.assertTrue(self.wait_reply(client, conversation, failed)["failed"])
+                self.assertEqual(client.app.state.store.context(conversation)["cutoff"], 7)
+
+                other = client.post("/api/conversations").json()["conversation_id"]
+                remote.broken = False
+                dual = self.turn(client, other, "用三变量外推 216 号事件")
+                reply = self.wait_reply(client, other, dual)
+                self.assertEqual((reply["model"], reply["cutoff"]), ("forecast_njucpol_dualpol", 10))
+                self.assertIn("40 dBZ", reply["text"])
+                context = client.app.state.store.context(other)
+                context["cutoff"] = 20
+                with client.app.state.store.connect() as db:
+                    db.execute("UPDATE conversations SET context = ? WHERE id = ?", (json.dumps(context), other))
+                end = self.turn(client, other, "推进一帧")
+                self.assertIn("回放结束", self.wait_reply(client, other, end)["text"])
+                self.assertNotIn(end, remote.submissions)
+
+    def test_uncertain_submit_retries_same_id(self):
+        with TemporaryDirectory() as directory:
+            remote = TestTransport()
+            remote.fail_once = True
+            with TestClient(create_app(settings(directory), remote)) as client:
+                conversation = client.post("/api/conversations").json()["conversation_id"]
+                turn = self.turn(client, conversation, "开始回放 KNMI-001")
+                reply = self.wait_reply(client, conversation, turn)
+                self.assertEqual(reply["job_id"], turn)
+                self.assertEqual(list(remote.submissions), [turn])
+                history = client.get(f"/api/conversations/{conversation}/events").json()["events"]
+                self.assertIn("reconnecting", [event.get("status") for event in history])
+
+
+if __name__ == "__main__":
+    unittest.main()

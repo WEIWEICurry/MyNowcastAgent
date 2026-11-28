@@ -1,0 +1,18 @@
+{
+  "gpu": 1,
+  "timeout_seconds": 900,
+  "models": {
+    "forecast_knmi_dbz": {
+      "python": "/opt/conda/envs/nowcast/bin/python",
+      "code": "/srv/models/DiffCast",
+      "weights": "/srv/weights/ckpt-19780.pt",
+      "data": "/srv/datasets/KNMI/test"
+    },
+    "forecast_njucpol_dualpol": {
+      "python": "/opt/conda/envs/work2/bin/python",
+      "code": "/srv/models/Work2/code/dual_formal_20261104",
+      "weights": "/srv/weights/best.pt",
+      "data": "/srv/datasets/nju_cpol_seq20_ordered_event_split.h5"
+    }
+  }
+}
