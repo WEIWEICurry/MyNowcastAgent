@@ -7,8 +7,8 @@ from pydantic import BaseModel, Field, ValidationError
 
 from worker.registry import CASES, MODELS, compatible, validate_window
 
-from .assessment import ForecastResult, assess, reply_from_facts
-from .llm import Intent
+from .assessment import REVIEWS, ForecastResult, assess, forecast_heading, forecast_presentation, reply_from_facts
+from .llm import Intent, local_intent
 from .remote import RemoteUnavailable
 
 
@@ -77,6 +77,7 @@ class Agent:
         self.settings = settings
         self.analyst = analyst
         self.transport = transport
+        self.checkpointer = checkpointer
         graph = StateGraph(TurnState)
         graph.add_node("parse_intent", self.parse_intent)
         graph.add_node("route", self.route)
@@ -90,6 +91,47 @@ class Agent:
         for node in ("route", "call_knmi", "call_work2", "assessment"):
             graph.add_edge(node, END)
         self.graph = graph.compile(checkpointer=checkpointer)
+
+    def events(self, conversation, after):
+        events = self.store.events(conversation, after)
+        for event in events:
+            if event["kind"] != "assistant" or "forecast" in event:
+                continue
+            if not event["text"].startswith("历史回放风险提示 · "):
+                continue
+            try:
+                card = self.legacy_forecast(conversation, event)
+                if card is not None:
+                    event["forecast"] = card
+            except (KeyError, TypeError, ValueError):
+                log.warning("Historical forecast evidence unavailable for %s", event["turn_id"])
+        return events
+
+    def legacy_forecast(self, conversation, event):
+        checkpoint = self.checkpointer.get_tuple({"configurable": {"thread_id": event["turn_id"]}})
+        if checkpoint is None:
+            return None
+        state = checkpoint.checkpoint["channel_values"]
+        turn, outcome = state.get("turn", {}), state.get("outcome", {})
+        if turn.get("conversation") != conversation or outcome.get("reply") != event["text"]:
+            return None
+
+        reused = state.get("stage") == "new"
+        context = state.get("context", {}) if reused else outcome.get("context", {})
+        result = ForecastResult.model_validate(context.get("result"))
+        if event["text"].partition("\n")[0] != forecast_heading(result):
+            return None
+
+        question = turn.get("work", {}).get("question") if not reused else None
+        intent = local_intent(turn["text"])
+        if question is None and intent.action == "forecast":
+            question = {"topic": intent.topic, "minutes": intent.minutes, "lead": intent.lead}
+        lead = question.get("lead") if question else intent.lead
+        recommendation = next(
+            (review for review in REVIEWS.values() if event["text"].rstrip().endswith(review)),
+            REVIEWS["next_frame"],
+        )
+        return forecast_presentation(context["assessment"], result, lead, recommendation, question, reused=reused)
 
     @staticmethod
     def entry(state):
@@ -140,11 +182,12 @@ class Agent:
                 }}
             if case_id == active_case and (model_id is None or model_id == context["model"]):
                 result = ForecastResult.model_validate(context["result"])
-                reply, used_llm = reply_from_facts(
+                answer = reply_from_facts(
                     context["assessment"], result, question["text"], question.get("lead"), self.analyst, question,
+                    reused=True,
                 )
                 return {"outcome": {
-                    "reply": reply, "llm": used_llm,
+                    **answer,
                     "context": {key: value for key, value in context.items() if key != "pending_forecast"},
                 }}
             intent.case_id = case_id
@@ -174,8 +217,9 @@ class Agent:
                         f"第 {frame} 帧尚无独立记录的观测统计。可查询当前起报帧或已逐帧推进的实况。"
                     )
                 return {"outcome": {"reply": reply}}
-            reply, used_llm = reply_from_facts(context["assessment"], result, text, intent.lead, self.analyst)
-            return {"outcome": {"reply": reply, "llm": used_llm}}
+            return {"outcome": reply_from_facts(
+                context["assessment"], result, text, intent.lead, self.analyst, reused=True,
+            )}
 
         if intent.action == "advance":
             if not active_case:
@@ -243,12 +287,12 @@ class Agent:
         if "observed" in evidence["facts"]:
             observations[str(result.cutoff)] = evidence["facts"]["observed"].replace("最新观测是", "实况为")
         question = work.get("question")
-        reply, used_llm = reply_from_facts(
+        answer = reply_from_facts(
             evidence, result, question["text"] if question else state["turn"]["text"],
             question.get("lead") if question else None, self.analyst, question,
         )
         return {"outcome": {
-            "reply": reply, "llm": used_llm,
+            **answer,
             "context": {
                 "job_id": state["turn"]["id"], "case_id": result.case_id, "model": result.model,
                 "cutoff": result.cutoff, "result": result.model_dump(), "assessment": evidence,
@@ -279,7 +323,10 @@ class Agent:
                     f'已为 {plan["case_id"]} 选择 {model["label"]}。{route_reason(model)}',
                 )
             else:
-                self.store.finish(turn, outcome["reply"], outcome.get("context"), llm=outcome.get("llm", False))
+                self.store.finish(
+                    turn, outcome["reply"], outcome.get("context"), llm=outcome.get("llm", False),
+                    **({"forecast": outcome["forecast"]} if "forecast" in outcome else {}),
+                )
             return
 
         if phase == "submit":
@@ -291,7 +338,10 @@ class Agent:
         status = response["status"]
         if status == "succeeded":
             outcome = self._invoke(turn, "result", remote_result=response["result"])
-            self.store.finish(turn, outcome["reply"], outcome["context"], llm=outcome["llm"], **outcome["details"])
+            self.store.finish(
+                turn, outcome["reply"], outcome["context"], llm=outcome["llm"],
+                **({"forecast": outcome["forecast"]} if "forecast" in outcome else {}), **outcome["details"],
+            )
         elif status == "failed":
             why = "推理超时" if response.get("error") == "inference_timeout" else "远程推理失败"
             self.store.finish(turn, f"{why}。回放仍停在上次已确认的观测帧。任务编号 {turn['id']}。", failed=True)

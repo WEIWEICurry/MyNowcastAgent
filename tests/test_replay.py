@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 import httpx
 from openai import OpenAI
 
-from backend.assessment import ForecastResult, assess
+from backend.assessment import ForecastResult, assess, reply_from_facts
 from backend.llm import Analyst, local_intent
 from backend.main import create_app
 from backend.remote import RemoteUnavailable
@@ -105,6 +105,11 @@ class ReplayTests(unittest.TestCase):
         gaps = make_result(model, case, 10, 0)
         gaps["frames"][0]["coverage"] = gaps["frames"][2]["coverage"] = 0.02
         self.assertEqual(assess(ForecastResult.model_validate(gaps), None, False, config)["status"], "本次未达条件")
+        payload = reply_from_facts(assess(missing, None, False, config), missing, "看 +1 帧", 1, Analyst(config))
+        self.assertIsNone(payload["forecast"]["frames"][0]["coverage"])
+        self.assertEqual(payload["forecast"]["status"], "证据不足")
+        payload = reply_from_facts(assess(clear, None, False, config), clear, "看 +1 帧", 1, Analyst(config))
+        self.assertEqual(payload["forecast"]["frames"][0]["coverage"], 0)
 
     def test_deepseek_transport_schema_and_evidence_validation(self):
         arguments = {"action": "begin", "case_id": "NJU-216-000", "model": "forecast_njucpol_dualpol"}
@@ -137,6 +142,10 @@ class ReplayTests(unittest.TestCase):
             analyst.client = client
             self.assertEqual(analyst.interpret("按双偏振分析这场", {}).case_id, "NJU-216-000")
             self.assertIsNone(analyst.select({"risk": "材料"}, "为什么告警"))
+            arguments.update(action="forecast", topic="rain", minutes=60, lead=12)
+            intent = analyst.interpret("未来一小时可能有降雨吗", {"case_id": "NJU-216-000"})
+            self.assertEqual(intent.minutes, 60)
+            self.assertIsNone(intent.lead)
 
     def turn(self, client, conversation, message, ident=None):
         ident = ident or uuid4().hex
@@ -171,6 +180,10 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(reply["model"], "forecast_knmi_dbz")
                 self.assertEqual(list(remote.submissions), [first])
                 self.assertEqual(reply["risk_status"], "首次触发")
+                report = reply["forecast"]
+                self.assertEqual(len(report["frames"]), 12)
+                self.assertEqual(report["risk_window"], {"start": 1, "end": 12, "region": "网格右上"})
+                self.assertFalse(report["reused"])
 
             with TestClient(create_app(config, remote)) as client:
                 advanced = self.turn(client, conversation, "推进一帧")
@@ -178,8 +191,32 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(reply["cutoff"], 7)
                 self.assertEqual(reply["risk_status"], "持续关注")
                 self.assertIn("11 个目标帧", reply["text"])
+                self.assertIn("11 个目标帧", reply["forecast"]["comparison"])
                 question = self.turn(client, conversation, "第 5 帧的风险")
-                self.assertIn("目标第 12 帧", self.wait_reply(client, conversation, question)["text"])
+                followup = self.wait_reply(client, conversation, question)
+                self.assertIn("目标第 12 帧", followup["text"])
+                self.assertEqual(followup["forecast"]["focus_lead"], 5)
+                self.assertTrue(followup["forecast"]["reused"])
+                with client.app.state.store.connect() as db:
+                    for turn_id in (first, question):
+                        db.execute(
+                            "UPDATE events SET payload = json_remove(payload, '$.forecast')"
+                            " WHERE turn = ? AND kind = 'assistant'", (turn_id,),
+                        )
+                history = client.get(f"/api/conversations/{conversation}/events").json()["events"]
+                old_replies = {event["turn_id"]: event for event in history if event["kind"] == "assistant"}
+                self.assertEqual(old_replies[first]["forecast"]["cutoff"], 6)
+                self.assertFalse(old_replies[first]["forecast"]["reused"])
+                self.assertEqual(old_replies[question]["forecast"]["cutoff"], 7)
+                self.assertEqual(old_replies[question]["forecast"]["focus_lead"], 5)
+                self.assertEqual(old_replies[question]["text"], followup["text"])
+                self.assertEqual(list(remote.submissions), [first, advanced])
+                with client.app.state.store.connect() as db:
+                    stored = db.execute(
+                        "SELECT json_type(payload, '$.forecast') FROM events"
+                        " WHERE turn = ? AND kind = 'assistant'", (first,),
+                    ).fetchone()[0]
+                    self.assertIsNone(stored)
                 observed = self.turn(client, conversation, "查看第 6 帧实况")
                 self.assertIn("实况为第 6 帧", self.wait_reply(client, conversation, observed)["text"])
                 future = self.turn(client, conversation, "查看 +5 帧实况")
@@ -246,9 +283,10 @@ class ReplayTests(unittest.TestCase):
                 self.assertIn("dBZ、KDP、ZDR", routing["text"])
 
                 followup = self.turn(client, chat, "接下来半小时会不会下雨")
-                reply = self.wait_reply(client, chat, followup)["text"]
-                self.assertIn("30 分钟", reply)
-                self.assertIn("NJU-216-000", reply)
+                reply = self.wait_reply(client, chat, followup)
+                self.assertIn("30 分钟", reply["forecast"]["scope"])
+                self.assertEqual(reply["forecast"]["case_id"], "NJU-216-000")
+                self.assertIsNone(reply["forecast"]["focus_lead"])
 
                 named_location = self.turn(client, chat, "南京未来一小时会不会下雨")
                 reply = self.wait_reply(client, chat, named_location)["text"]

@@ -71,9 +71,11 @@ def assess(result, previous, was_active, settings):
     facts = {}
     relative = result.unit != "dBZ"
     label = "相对高回波关注" if relative else "强回波关注"
+    risk_window = None
     if qualifying:
         first, last = qualifying[0], qualifying[-1]
         largest = max(qualifying, key=lambda frame: frame.coverage)
+        risk_window = {"start": first.lead, "end": last.lead, "region": largest.region}
         location = f"，主要集中在{largest.region}" if largest.region else ""
         facts["risk"] = (
             f"{label} · {status}。预计从 +{first.lead} 帧至 +{last.lead} 帧连续满足条件"
@@ -119,7 +121,10 @@ def assess(result, previous, was_active, settings):
             f"+{frame.lead} 帧对应目标第 {frame.target_frame} 帧，预报峰值为 "
             f"{frame.peak:.3f} {result.unit}，阈值覆盖比例为 {coverage_text(frame)}{location}。"
         )
-    return {"active": active, "status": status, "facts": facts, "rule_version": settings.rule_version}
+    return {
+        "active": active, "status": status, "facts": facts,
+        "rule_version": settings.rule_version, "risk_window": risk_window,
+    }
 
 
 REVIEWS = {
@@ -146,13 +151,32 @@ def question_scope(question, result):
     return scope
 
 
-def reply_from_facts(assessment, result, text, lead, analyst, question=None):
+def forecast_heading(result):
+    return f"历史回放风险提示 · {result.case_id} · 起报于第 {result.cutoff} 帧"
+
+
+def forecast_presentation(assessment, result, lead, recommendation, question=None, *, reused=False):
+    facts = assessment["facts"]
+    return {
+        **result.model_dump(include={"case_id", "cutoff", "version", "unit", "threshold", "observation", "frames"}),
+        "status": assessment["status"],
+        "risk_window": assessment.get("risk_window"),
+        "summary": facts["risk"],
+        "comparison": facts.get("change"),
+        "rule": facts.get("rule"),
+        "scope": question_scope(question, result) if question else None,
+        "focus_lead": lead,
+        "recommendation": recommendation,
+        "reused": reused,
+    }
+
+
+def reply_from_facts(assessment, result, text, lead, analyst, question=None, *, reused=False):
     facts = assessment["facts"]
     lead_key = f"lead{lead}" if lead else None
     if lead_key and lead_key not in facts:
         if lead > result.horizon:
-            return f"本次预报覆盖未来 {result.horizon} 帧。你可以选择这段范围内的帧。", False
-        return f"本次预报的第 {lead} 帧缺少可用数值。可以查看其他预报帧。", False
+            return {"reply": f"本次预报覆盖未来 {result.horizon} 帧。你可以选择这段范围内的帧。", "llm": False}
     selection = analyst.select(facts, text)
     if selection is None:
         selected = [lead_key] if lead_key else [key for key in ("peak", "trend", "change") if key in facts]
@@ -161,8 +185,17 @@ def reply_from_facts(assessment, result, text, lead, analyst, question=None):
         selected, review = selection.evidence_ids, selection.review
     ordered = list(dict.fromkeys([lead_key, "risk", *selected, "peak" if question else None, "rule"]))
     rendered = [facts[key] for key in ordered if key in facts]
-    return "\n\n".join([
-        f"历史回放风险提示 · {result.case_id} · 起报于第 {result.cutoff} 帧",
-        *([question_scope(question, result)] if question else []),
+    forecast = forecast_presentation(assessment, result, lead, REVIEWS[review], question, reused=reused)
+    scope = forecast["scope"]
+    missing = f"本次预报的第 {lead} 帧缺少峰值证据。" if lead_key and lead_key not in facts else None
+    plain = "\n\n".join([
+        forecast_heading(result),
+        *([scope] if scope else []),
+        *([missing] if missing else []),
         *rendered, REVIEWS[review],
-    ]), selection is not None
+    ])
+    return {
+        "reply": plain,
+        "llm": selection is not None,
+        "forecast": forecast,
+    }

@@ -198,6 +198,8 @@ class Analyst:
             result.minutes = fallback.minutes or result.minutes
             if not fallback.case_id and not re.search(r"knmi|nju|样本|个例|事件|编号", text, re.IGNORECASE):
                 result.case_id = None
+        if result.action == "forecast" and result.minutes is not None and "帧" not in text:
+            result.lead = None
         return result
 
     def select(self, facts, question):
