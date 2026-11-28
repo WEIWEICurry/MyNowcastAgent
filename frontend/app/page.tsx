@@ -7,6 +7,7 @@ type ChatEvent = {
   turn_id: string;
   kind: "user" | "progress" | "assistant";
   text: string;
+  status?: string;
   case_id?: string;
   cutoff?: number;
   version?: string;
@@ -16,42 +17,160 @@ type ChatEvent = {
   llm?: boolean;
 };
 
+type Conversation = { id: string; title: string };
+type Turn = { id: string; question?: ChatEvent; steps: ChatEvent[]; answer?: ChatEvent };
+
 const scenarios = [
-  { name: "单变量回波", detail: "KNMI · DiffCast–SimVP", note: "6 帧观测 → 12 帧外推", prompt: "开始回放 KNMI-001" },
-  { name: "双偏振强回波", detail: "NJU-CPOL · Work2", note: "10 帧观测 → 10 帧外推", prompt: "用三变量外推 216 号事件" },
+  { name: "单变量回波外推", model: "KNMI · DiffCast–SimVP", frames: "6 帧观测 / 12 帧外推", prompt: "开始回放 KNMI-001" },
+  { name: "双偏振联合研判", model: "NJU-CPOL · Work2", frames: "10 帧观测 / 10 帧外推", prompt: "用三变量外推 216 号事件" },
 ];
+const activeKey = "nowcast-conversation";
+const historyKey = "nowcast-conversation-history";
+const untitled = "雷达回放对话";
 
-const conversationKey = "nowcast-conversation";
+function turnGroups(events: ChatEvent[]): Turn[] {
+  const turns = new Map<string, Turn>();
+  for (const event of events) {
+    const turn = turns.get(event.turn_id) ?? { id: event.turn_id, steps: [] };
+    if (event.kind === "user") turn.question = event;
+    if (event.kind === "progress") turn.steps.push(event);
+    if (event.kind === "assistant") turn.answer = event;
+    turns.set(event.turn_id, turn);
+  }
+  return [...turns.values()];
+}
 
-async function json<T>(path: string, options?: RequestInit): Promise<T> {
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...options,
     headers: { "Content-Type": "application/json", ...options?.headers },
     cache: "no-store",
   });
   if (!response.ok) {
-    const payload = await response.json().catch(() => ({}));
-    const detail = typeof payload.detail === "string" ? payload.detail : "本地服务暂时不可用，请重试。";
-    throw Object.assign(new Error(detail), { status: response.status });
+    const payload = await response.json().catch(() => null);
+    const message = typeof payload?.detail === "string" ? payload.detail : "本地服务暂时不可用，请重试。";
+    throw Object.assign(new Error(message), { status: response.status });
   }
   return response.json();
 }
 
+function readHistory(): Conversation[] {
+  try {
+    const rows: unknown = JSON.parse(localStorage.getItem(historyKey) ?? "[]");
+    return Array.isArray(rows) ? rows.filter((row) => typeof row?.id === "string" && typeof row?.title === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function RadarMark({ className = "" }: { className?: string }) {
+  return <span className={`radar-mark ${className}`} aria-hidden="true"><i /></span>;
+}
+
+function Welcome({ onSend, disabled }: { onSend: (text: string) => void; disabled: boolean }) {
+  return (
+    <div className="welcome">
+      <div className="welcome-main">
+        <div className="welcome-copy">
+          <h1>雷达回波研判</h1>
+          <p>选择一个历史个例，逐帧回放雷达观测，查看回波外推与风险变化。</p>
+        </div>
+        <div className="radar-figure" aria-hidden="true">
+          <span className="radar-orbit" /><span className="radar-sweep" />
+          <i className="echo echo-one" /><i className="echo echo-two" /><i className="echo echo-three" />
+        </div>
+      </div>
+      <div className="scenarios">
+        {scenarios.map((scene, index) => (
+          <button className="scenario" key={scene.name} disabled={disabled} onClick={() => onSend(scene.prompt)}>
+            <span className={`scenario-icon scenario-icon-${index}`} aria-hidden="true"><i /></span>
+            <span className="scenario-copy">
+              <strong>{scene.name}</strong>
+              <span>{scene.model}</span>
+              <small>{scene.frames}</small>
+            </span>
+            <span className="scenario-arrow" aria-hidden="true">↗</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function TaskDetails({ turn }: { turn: Turn }) {
+  const latest = turn.steps.at(-1);
+  if (!latest) return null;
+  const failed = turn.answer?.failed;
+  const completed = Boolean(turn.answer);
+  const label = failed ? "推理未完成"
+    : completed ? "推理完成"
+    : latest.status === "running" ? "GPU 正在推理"
+    : latest.status === "queued" ? "等待 GPU"
+    : latest.status === "reconnecting" ? "正在恢复连接"
+    : "准备推理";
+
+  return (
+    <details className="task">
+      <summary>
+        <span className={`signal ${completed ? (failed ? "failed" : "success") : "running"}`} />
+        <strong>{label}</strong>
+        <span className="task-context">{latest.case_id}{latest.cutoff ? ` · 第 ${latest.cutoff} 帧起报` : ""}</span>
+        {turn.answer?.elapsed_seconds !== undefined &&
+          <span className="task-timing">{turn.answer.elapsed_seconds.toFixed(1)} 秒</span>}
+        <span className="chevron" aria-hidden="true" />
+      </summary>
+      <div className="task-detail">
+        <ol>{turn.steps.map((step) => <li key={step.id}>{step.text}</li>)}</ol>
+        <dl><dt>任务编号</dt><dd>{turn.id}</dd></dl>
+      </div>
+    </details>
+  );
+}
+
+function Answer({ event }: { event: ChatEvent }) {
+  const blocks = event.text.split(/\n\s*\n/);
+  if (!event.version) return <div className={event.failed ? "answer-copy answer-failed" : "answer-copy"}>
+    {blocks.map((block, index) => <p key={index}>{block}</p>)}
+  </div>;
+
+  return (
+    <div className="forecast">
+      <div className="forecast-head">
+        <h2>{blocks[0].split(" · ")[0]}</h2>
+        {event.risk_status && <span className={`risk ${["首次触发", "持续关注"].includes(event.risk_status) ? "risk-active" : ""}`}>{event.risk_status}</span>}
+      </div>
+      <div className="forecast-meta">{event.case_id} · 第 {event.cutoff} 帧起报</div>
+      <div className="answer-copy">
+        {blocks.slice(1).map((block, index) => <p key={index}>{block}</p>)}
+      </div>
+      <div className="forecast-foot"><span>{event.version}</span><span>{event.llm ? "大模型研判" : "规则摘要"}</span></div>
+    </div>
+  );
+}
+
 export default function Chat() {
   const [session, setSession] = useState<string>();
+  const [history, setHistory] = useState<Conversation[]>([]);
   const [events, setEvents] = useState<ChatEvent[]>([]);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
+  const [pollWarning, setPollWarning] = useState(false);
   const [sent, setSent] = useState<string>();
   const [sending, setSending] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const currentSession = useRef<string | undefined>(undefined);
   const cursor = useRef(0);
   const submitLock = useRef(false);
   const retry = useRef<{ id: string; text: string } | null>(null);
-  const bottom = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const followScroll = useRef(true);
 
   useEffect(() => {
-    const stored = localStorage.getItem(conversationKey);
-    if (stored) setSession(stored);
+    const stored = localStorage.getItem(activeKey) ?? undefined;
+    const entries = readHistory();
+    setHistory(stored && !entries.some((entry) => entry.id === stored) ? [{ id: stored, title: untitled }, ...entries] : entries);
+    currentSession.current = stored;
+    setSession(stored);
   }, []);
 
   useEffect(() => {
@@ -60,25 +179,37 @@ export default function Chat() {
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        const packet = await json<{ events: ChatEvent[] }>(
+        const packet = await request<{ events: ChatEvent[] }>(
           `/api/conversations/${session}/events?after=${cursor.current}`, { signal: controller.signal },
         );
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || currentSession.current !== session) return;
+        setPollWarning(false);
         const latest = packet.events.at(-1);
         if (latest) {
           cursor.current = latest.id;
           setEvents((earlier) => [...earlier, ...packet.events]);
+          const firstPrompt = packet.events.find((event) => event.kind === "user");
+          if (firstPrompt) {
+            setHistory((entries) => {
+              const updated = entries.map((entry) => entry.id === session && entry.title === untitled
+                ? { ...entry, title: firstPrompt.text } : entry);
+              localStorage.setItem(historyKey, JSON.stringify(updated));
+              return updated;
+            });
+          }
         }
       } catch (failure) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || currentSession.current !== session) return;
         if ((failure as { status?: number }).status === 404) {
-          localStorage.removeItem(conversationKey);
-          cursor.current = 0;
-          setSession(undefined);
-          setEvents([]);
-          setSent(undefined);
+          setHistory((entries) => {
+            const updated = entries.filter((entry) => entry.id !== session);
+            localStorage.setItem(historyKey, JSON.stringify(updated));
+            return updated;
+          });
+          select(undefined);
           return;
         }
+        setPollWarning(true);
       }
       if (!controller.signal.aborted) timer = setTimeout(poll, 1200);
     }
@@ -90,56 +221,69 @@ export default function Chat() {
   }, [session]);
 
   useEffect(() => {
-    const container = bottom.current?.parentElement;
-    if (container && events.length) container.scrollTop = container.scrollHeight;
-  }, [events.length]);
+    const container = scroll.current;
+    if (container && followScroll.current) container.scrollTop = container.scrollHeight;
+  }, [events.length, sent]);
 
-  const latest = events.findLast((event) => event.kind !== "progress");
-  const pendingId = latest?.kind === "user" ? latest.turn_id
-    : sent && !events.some((event) => event.turn_id === sent && event.kind === "assistant") ? sent : undefined;
-  const pendingProgress = events.findLast((event) => event.turn_id === pendingId && event.kind === "progress");
-  const current = events.findLast((event) => event.kind === "assistant" && event.case_id);
-  const busy = sending || Boolean(pendingId);
+  const turns = turnGroups(events);
+  const lastTurn = turns.at(-1);
+  const pending = lastTurn?.question && !lastTurn.answer ? lastTurn
+    : sent && !turns.some((turn) => turn.id === sent && turn.answer) ? { id: sent, steps: [] } : undefined;
+  const selected = history.find((entry) => entry.id === session);
+  const latest = events.findLast((event) => event.kind === "assistant" && event.case_id);
+  const busy = sending || Boolean(pending);
+
+  function select(id: string | undefined) {
+    if (currentSession.current !== id) {
+      currentSession.current = id;
+      cursor.current = 0;
+      followScroll.current = true;
+      retry.current = null;
+      if (id) localStorage.setItem(activeKey, id);
+      else localStorage.removeItem(activeKey);
+      setSession(id);
+      setEvents([]);
+      setSent(undefined);
+      setDraft("");
+      setError("");
+      setPollWarning(false);
+    }
+    setShowHistory(false);
+  }
 
   async function send(value: string) {
-    const message = value.trim();
-    if (!message || busy || submitLock.current) return;
+    const text = value.trim();
+    if (!text || busy || submitLock.current) return;
     submitLock.current = true;
     setSending(true);
     setError("");
     try {
-      let id = session;
+      let id = currentSession.current;
       if (!id) {
-        const created = await json<{ conversation_id: string }>("/api/conversations", { method: "POST" });
-        id = created.conversation_id;
-        localStorage.setItem(conversationKey, id);
-        setSession(id);
+        id = (await request<{ conversation_id: string }>("/api/conversations", { method: "POST" })).conversation_id;
+        select(id);
+        const entry = { id, title: text };
+        setHistory((entries) => {
+          const updated = [entry, ...entries].slice(0, 30);
+          localStorage.setItem(historyKey, JSON.stringify(updated));
+          return updated;
+        });
       }
-      if (retry.current?.text !== message) retry.current = { text: message, id: crypto.randomUUID() };
-      const saved = await json<{ turn_id: string }>(`/api/conversations/${id}/messages`, {
-        method: "POST",
-        body: JSON.stringify({ text: message, client_message_id: retry.current.id }),
+      if (retry.current?.text !== text) retry.current = { text, id: crypto.randomUUID() };
+      const result = await request<{ turn_id: string }>(`/api/conversations/${id}/messages`, {
+        method: "POST", body: JSON.stringify({ text, client_message_id: retry.current.id }),
       });
       retry.current = null;
-      setSent(saved.turn_id);
+      followScroll.current = true;
+      setSent(result.turn_id);
       setDraft("");
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "消息提交失败，请重试。");
+      setDraft(text);
+      setError(failure instanceof Error ? failure.message : "发送失败，请重试。");
     } finally {
       submitLock.current = false;
       setSending(false);
     }
-  }
-
-  function newChat() {
-    cursor.current = 0;
-    retry.current = null;
-    localStorage.removeItem(conversationKey);
-    setSession(undefined);
-    setEvents([]);
-    setSent(undefined);
-    setDraft("");
-    setError("");
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -148,72 +292,62 @@ export default function Chat() {
   }
 
   return (
-    <div className="shell">
-      <header className="topbar">
-        <div className="brand"><span className="radar-mark" aria-hidden="true" /><div>短临雷达研判</div></div>
-        <div className="top-actions">
-          <span className="mode"><i />历史回放</span>
-          <button className="outline" onClick={newChat} disabled={busy || !events.length}>＋ 新对话</button>
-        </div>
-      </header>
-      <main className="workspace">
-        <aside className="rail" aria-label="回放场景">
-          <h2>回放场景</h2>
-          {scenarios.map((scene) => (
-            <button className="scenario" key={scene.name} disabled={busy} onClick={() => void send(scene.prompt)}>
-              <span className="scenario-title">{scene.name}<span aria-hidden="true">↗</span></span>
-              <span className="mono">{scene.detail}</span>
-              <span>{scene.note}</span>
-            </button>
-          ))}
-          <div className="rail-current">
-            <h2>当前观测</h2>
-            {current
-              ? <><strong>{current.case_id}</strong><span>最新起报 · 第 {current.cutoff} 帧</span></>
-              : <span>等待选择个例</span>}
+    <div className="application">
+      {showHistory && <button className="scrim" aria-label="关闭对话历史" onClick={() => setShowHistory(false)} />}
+      <aside className={`sidebar ${showHistory ? "sidebar-open" : ""}`} aria-label="对话历史">
+        <div className="brand"><RadarMark /><div><strong>Nowcast</strong><span>短临雷达研判</span></div></div>
+        <button className="new-chat" disabled={sending} onClick={() => select(undefined)}>
+          <span aria-hidden="true">＋</span> 新建对话
+        </button>
+        {history.length > 0 && <nav className="history" aria-label="最近对话">
+          <h2>最近对话</h2>
+          {history.map((entry) => <button key={entry.id} title={entry.title} className={entry.id === session ? "selected" : ""}
+            aria-current={entry.id === session ? "page" : undefined} disabled={sending} onClick={() => select(entry.id)}>
+            <span className="chat-icon" aria-hidden="true" /><span>{entry.title}</span>
+          </button>)}
+        </nav>}
+      </aside>
+      <main className="main">
+        <header className="toolbar">
+          <div className="toolbar-title">
+            <button className="menu-toggle" aria-label="打开对话历史" aria-expanded={showHistory} onClick={() => setShowHistory(true)}>☰</button>
+            <span>{selected?.title ?? "新对话"}</span>
           </div>
-        </aside>
-        <section className="chat" aria-label="回波研判对话">
-          <div className="chat-heading"><span className="status-dot" />研判对话</div>
-          <div className="chat-scroll" role="log" aria-live="polite" aria-label="对话记录">
-            {!events.length && !pendingId ? (
-              <div className="intro">
-                <span className="radar-mark intro-mark" aria-hidden="true" />
-                <h1>从一次雷达回放开始</h1>
-                <p>选择历史个例启动外推。推进观测后，可以追问回波变化、关注区和风险依据。</p>
-                <div className="quick">
-                  <button onClick={() => void send("有哪些可用个例？")} disabled={busy}>查看可用个例 <span>↗</span></button>
-                  <button onClick={() => void send("两套模型有什么区别？")} disabled={busy}>了解两套模型 <span>↗</span></button>
+          <div className="toolbar-context">
+            {latest && <span className="current-case">{latest.case_id} · 第 {latest.cutoff} 帧</span>}
+            <span className="mode"><i /> 历史回放</span>
+          </div>
+        </header>
+        <div className="thread" ref={scroll} onScroll={(event) => {
+          const node = event.currentTarget;
+          followScroll.current = node.scrollHeight - node.scrollTop - node.clientHeight < 90;
+        }}>
+          {!turns.length && !pending && <Welcome disabled={busy} onSend={(text) => void send(text)} />}
+          <div className="turns" role="log" aria-live="polite" aria-label="对话记录">
+            {turns.map((turn) => <article className="turn" key={turn.id}>
+              {turn.question && <div className="user-message">{turn.question.text}</div>}
+              <div className="assistant">
+                <RadarMark className="assistant-avatar" />
+                <div className="assistant-content">
+                  <h2 className="assistant-label">研判助手</h2>
+                  <TaskDetails turn={turn} />
+                  {turn.answer ? <Answer event={turn.answer} /> : !turn.steps.length &&
+                    <div className="reading" role="status"><span className="signal running" /> 正在理解请求</div>}
                 </div>
               </div>
-            ) : null}
-            {events.filter((event) => event.kind !== "progress").map((event) => (
-              <article key={event.id} className={`message ${event.kind}`}>
-                <div className="message-label">{event.kind === "user" ? "你" : "研判助手"}</div>
-                <div className={`message-body${event.failed ? " failed" : ""}`}>{event.text}</div>
-                {event.version && (
-                  <div className="message-meta">
-                    <span>{event.version}</span>
-                    <span>远程 {event.elapsed_seconds?.toFixed(1)} 秒</span>
-                    <span>{event.llm ? "大模型研判" : "规则摘要"}</span>
-                    <span title={event.turn_id}>任务 {event.turn_id.slice(0, 8)}</span>
-                  </div>
-                )}
-              </article>
-            ))}
-            {pendingId && <div className="progress" role="status"><i />{pendingProgress?.text ?? "正在理解请求…"}</div>}
-            <div ref={bottom} />
+            </article>)}
+            {pending && !turns.some((turn) => turn.id === pending.id) &&
+              <div className="reading pending-message" role="status"><span className="signal running" /> 正在提交消息</div>}
           </div>
-          <div className="composer-wrap">
-            {current && <div className="followups">
-              <button onClick={() => void send("推进一帧")} disabled={busy}>推进一帧 ↗</button>
-              <button onClick={() => void send("为什么有这个风险提示？")} disabled={busy}>查看风险依据 ↗</button>
-            </div>}
-            {error && <p className="error" role="alert">{error}</p>}
-            <form onSubmit={submit} className="composer">
+        </div>
+        <div className="composer-area">
+          <div className="composer-inner">
+            {pollWarning && <p className="notice" role="status">与本地服务的连接暂时中断，正在重试。</p>}
+            {error && <p className="notice error" role="alert">{error}</p>}
+            <form className="composer" onSubmit={submit}>
               <label htmlFor="message" className="sr-only">输入研判请求</label>
-              <textarea id="message" value={draft} rows={1} maxLength={2000}
-                placeholder="输入个例或询问风险变化…"
+              <textarea id="message" value={draft} rows={2} maxLength={2000}
+                placeholder={latest ? "追问预报变化、关注区域或实况…" : "输入个例编号，或询问两种模型的区别…"}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -221,11 +355,17 @@ export default function Chat() {
                     void send(draft);
                   }
                 }} />
-              <button type="submit" disabled={busy || !draft.trim()} aria-label="发送消息">↑</button>
+              <div className="composer-actions">
+                <div className="quick-actions">
+                  <button type="button" onClick={() => void send("有哪些可用个例？")} disabled={busy}>查看可用个例</button>
+                  {latest && <button type="button" onClick={() => void send("推进一帧")} disabled={busy}>推进一帧 <span aria-hidden="true">→</span></button>}
+                </div>
+                <button className="send" type="submit" disabled={busy || !draft.trim()} aria-label="发送消息">↑</button>
+              </div>
             </form>
-            <p className="scope">历史回放按预报帧展示，用于研究研判。</p>
+            <p className="scope">历史回放用于研究研判，预报时效按帧显示。</p>
           </div>
-        </section>
+        </div>
       </main>
     </div>
   );
