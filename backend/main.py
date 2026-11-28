@@ -49,6 +49,7 @@ def create_app(settings=None, transport=None, analyst=None):
 
         with SqliteSaver.from_conn_string(str(settings.state_dir / "graph.sqlite3")) as saver:
             engine = Agent(store, settings, analyst or Analyst(settings), transport or SshTransport(settings), saver)
+            app.state.agent = engine
             process = asyncio.create_task(work(engine))
             try:
                 yield
@@ -81,7 +82,7 @@ def create_app(settings=None, transport=None, analyst=None):
     @app.get("/api/conversations/{conversation_id}/events")
     def events(conversation_id: UUID, after: int = Query(0, ge=0)):
         try:
-            return {"events": app.state.store.events(conversation_id.hex, after)}
+            return {"events": app.state.agent.events(conversation_id.hex, after)}
         except MissingConversation as error:
             raise HTTPException(404, "会话不存在") from error
 

@@ -151,6 +151,26 @@ def question_scope(question, result):
     return scope
 
 
+def forecast_heading(result):
+    return f"历史回放风险提示 · {result.case_id} · 起报于第 {result.cutoff} 帧"
+
+
+def forecast_presentation(assessment, result, lead, recommendation, question=None, *, reused=False):
+    facts = assessment["facts"]
+    return {
+        **result.model_dump(include={"case_id", "cutoff", "version", "unit", "threshold", "observation", "frames"}),
+        "status": assessment["status"],
+        "risk_window": assessment.get("risk_window"),
+        "summary": facts["risk"],
+        "comparison": facts.get("change"),
+        "rule": facts.get("rule"),
+        "scope": question_scope(question, result) if question else None,
+        "focus_lead": lead,
+        "recommendation": recommendation,
+        "reused": reused,
+    }
+
+
 def reply_from_facts(assessment, result, text, lead, analyst, question=None, *, reused=False):
     facts = assessment["facts"]
     lead_key = f"lead{lead}" if lead else None
@@ -165,10 +185,11 @@ def reply_from_facts(assessment, result, text, lead, analyst, question=None, *, 
         selected, review = selection.evidence_ids, selection.review
     ordered = list(dict.fromkeys([lead_key, "risk", *selected, "peak" if question else None, "rule"]))
     rendered = [facts[key] for key in ordered if key in facts]
-    scope = question_scope(question, result) if question else None
+    forecast = forecast_presentation(assessment, result, lead, REVIEWS[review], question, reused=reused)
+    scope = forecast["scope"]
     missing = f"本次预报的第 {lead} 帧缺少峰值证据。" if lead_key and lead_key not in facts else None
     plain = "\n\n".join([
-        f"历史回放风险提示 · {result.case_id} · 起报于第 {result.cutoff} 帧",
+        forecast_heading(result),
         *([scope] if scope else []),
         *([missing] if missing else []),
         *rendered, REVIEWS[review],
@@ -176,16 +197,5 @@ def reply_from_facts(assessment, result, text, lead, analyst, question=None, *, 
     return {
         "reply": plain,
         "llm": selection is not None,
-        "forecast": {
-            **result.model_dump(include={"case_id", "cutoff", "version", "unit", "threshold", "observation", "frames"}),
-            "status": assessment["status"],
-            "risk_window": assessment.get("risk_window"),
-            "summary": facts["risk"],
-            "comparison": facts.get("change"),
-            "rule": facts.get("rule"),
-            "scope": scope,
-            "focus_lead": lead,
-            "recommendation": REVIEWS[review],
-            "reused": reused,
-        },
+        "forecast": forecast,
     }

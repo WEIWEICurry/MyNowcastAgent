@@ -197,6 +197,26 @@ class ReplayTests(unittest.TestCase):
                 self.assertIn("目标第 12 帧", followup["text"])
                 self.assertEqual(followup["forecast"]["focus_lead"], 5)
                 self.assertTrue(followup["forecast"]["reused"])
+                with client.app.state.store.connect() as db:
+                    for turn_id in (first, question):
+                        db.execute(
+                            "UPDATE events SET payload = json_remove(payload, '$.forecast')"
+                            " WHERE turn = ? AND kind = 'assistant'", (turn_id,),
+                        )
+                history = client.get(f"/api/conversations/{conversation}/events").json()["events"]
+                old_replies = {event["turn_id"]: event for event in history if event["kind"] == "assistant"}
+                self.assertEqual(old_replies[first]["forecast"]["cutoff"], 6)
+                self.assertFalse(old_replies[first]["forecast"]["reused"])
+                self.assertEqual(old_replies[question]["forecast"]["cutoff"], 7)
+                self.assertEqual(old_replies[question]["forecast"]["focus_lead"], 5)
+                self.assertEqual(old_replies[question]["text"], followup["text"])
+                self.assertEqual(list(remote.submissions), [first, advanced])
+                with client.app.state.store.connect() as db:
+                    stored = db.execute(
+                        "SELECT json_type(payload, '$.forecast') FROM events"
+                        " WHERE turn = ? AND kind = 'assistant'", (first,),
+                    ).fetchone()[0]
+                    self.assertIsNone(stored)
                 observed = self.turn(client, conversation, "查看第 6 帧实况")
                 self.assertIn("实况为第 6 帧", self.wait_reply(client, conversation, observed)["text"])
                 future = self.turn(client, conversation, "查看 +5 帧实况")
