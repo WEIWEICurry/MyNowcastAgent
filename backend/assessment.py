@@ -172,9 +172,11 @@ def forecast_heading(result):
 
 def forecast_presentation(assessment, result, lead, recommendation, question=None, *, reused=False):
     facts = assessment["facts"]
+    model = MODELS[result.model]
     return {
         **result.model_dump(include={"case_id", "cutoff", "version", "unit", "threshold", "observation", "frames"}),
         "frame_interval_minutes": result.frame_interval_minutes,
+        "model_input": {key: model[key] for key in ("label", "domain", "channels", "history")},
         "status": assessment["status"],
         "risk_window": assessment.get("risk_window"),
         "summary": facts["risk"],

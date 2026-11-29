@@ -17,6 +17,7 @@ export type StructuredForecast = {
   case_id: string;
   cutoff: number;
   frame_interval_minutes?: number;
+  model_input?: { label: string; domain: string; channels: string[]; history: number };
   version: string;
   unit: string;
   threshold: number | null;
@@ -46,7 +47,7 @@ function peakText(value: number | null, unit: string) {
 }
 
 export default function ForecastCard({ data, llm }: { data: StructuredForecast; llm?: boolean }) {
-  const { frames, observation, focus_lead: focus, risk_window: window } = data;
+  const { frames, observation, model_input: input, focus_lead: focus, risk_window: window } = data;
   const maxCoverage = frames.reduce<ForecastFrame | null>((best, frame) =>
     frame.coverage !== null && frame.coverage > (best?.coverage ?? -1) ? frame : best, null);
   const maxPeak = frames.reduce<ForecastFrame | null>((best, frame) =>
@@ -65,14 +66,14 @@ export default function ForecastCard({ data, llm }: { data: StructuredForecast; 
     data.unit === "dBZ" ? `阈值 ≥ ${data.threshold} dBZ` : `阈值 ≥ ${data.threshold.toFixed(3)}（归一化）`;
   const region = window?.region ? `主要位于${window.region}。` : "";
   const summary = window
-    ? `${leadLabel(window.start)}至 ${leadLabel(window.end)}持续满足回波关注条件。${region}`
-    : data.status === "本次未达条件" ? "预报时段内未出现持续满足回波关注条件的回波。" : data.summary;
+    ? `${leadLabel(window.start)}至 ${leadLabel(window.end)}的 ${window.end - window.start + 1} 个预报时点连续满足关注条件。${region}`
+    : data.summary;
 
   return (
     <section className="forecast forecast-report" aria-label="结构化回波研判">
       <header>
         <div className="forecast-head">
-          <h2>{focus ? `${leadLabel(focus)}回波预报` : "历史回放研判"}</h2>
+          <h2>{focus ? `${leadLabel(focus)}回波预报` : data.unit === "dBZ" ? "强回波研判" : "相对高回波研判"}</h2>
           <span className={`risk ${statusClass}`}>{data.status}</span>
         </div>
         <div className="forecast-meta">
@@ -80,6 +81,10 @@ export default function ForecastCard({ data, llm }: { data: StructuredForecast; 
           {interval && <span>未来 {frames.length * interval} 分钟 · 每帧 {interval} 分钟</span>}
           {data.reused && <span>复用已有预报</span>}
         </div>
+        {input && <p className="forecast-model">
+          <strong>{input.label}</strong>
+          <span>匹配 {input.domain} · 连续 {input.history} 帧 {input.channels.join("、")}</span>
+        </p>}
       </header>
 
       {data.scope && <p className="forecast-scope">{data.scope}</p>}

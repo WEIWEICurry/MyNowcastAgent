@@ -26,8 +26,8 @@ type Conversation = { id: string; title: string; mode?: Mode };
 type Turn = { id: string; question?: ChatEvent; steps: ChatEvent[]; answer?: ChatEvent };
 
 const scenarios = [
-  { name: "单变量回波外推", model: "KNMI · DiffCast–SimVP", frames: "6 帧观测 / 12 帧外推", prompt: "开始回放 KNMI-001" },
-  { name: "双偏振联合研判", model: "NJU-CPOL · Work2", frames: "10 帧观测 / 10 帧外推", prompt: "用三变量外推 216 号事件" },
+  { name: "跟踪相对高回波", model: "KNMI · DiffCast–SimVP · dBZ 单变量输入", frames: "6 帧观测 → 12 帧外推 · 每帧 5 分钟", prompt: "用 KNMI-001 看未来一小时的回波变化。" },
+  { name: "识别强回波时段", model: "NJU-CPOL · Work2 · dBZ、KDP、ZDR 三变量输入", frames: "10 帧观测 → 10 帧外推 · 每帧 6 分钟", prompt: "用 NJU-216-000 看未来一小时的强回波。" },
 ];
 const weatherScenarios = [
   { name: "比较出发时间", model: "现在走还是等半小时", frames: "按同样的出行时长比较", prompt: "南京，户外活动 20 分钟，现在出发还是等 30 分钟？" },
@@ -81,8 +81,8 @@ function Welcome({ onSend, disabled, mode }: { onSend: (text: string) => void; d
     <div className="welcome">
       <div className="welcome-main">
         <div className="welcome-copy">
-          <h1>{mode === "live" ? "天气与出行" : "雷达回波研判"}</h1>
-          <p>{mode === "live" ? "查逐小时天气，或比较未来一小时的出发窗口。" : "选择一个历史个例，逐帧回放雷达观测，查看回波外推与风险变化。"}</p>
+          <h1>{mode === "live" ? "天气与出行" : "未来一小时雷达研判"}</h1>
+          <p>{mode === "live" ? "查逐小时天气，或比较未来一小时的出发窗口。" : "选择一个历史个例，判断哪些时段和区域值得关注。推进一帧，看看判断是否改变。"}</p>
         </div>
         <div className="radar-figure" aria-hidden="true">
           <span className="radar-orbit" /><span className="radar-sweep" />
@@ -161,7 +161,7 @@ function Answer({ event }: { event: ChatEvent }) {
 
 export default function Chat() {
   const [session, setSession] = useState<string>();
-  const [mode, setMode] = useState<Mode>("live");
+  const [mode, setMode] = useState<Mode>("replay");
   const [history, setHistory] = useState<Conversation[]>([]);
   const [events, setEvents] = useState<ChatEvent[]>([]);
   const [draft, setDraft] = useState("");
@@ -322,9 +322,9 @@ export default function Chat() {
         <button className="new-chat" disabled={sending} onClick={() => select(undefined, mode)}>
           <span aria-hidden="true">＋</span> 新建对话
         </button>
-        <nav className="mode-switch" aria-label="天气模式">
-          <button type="button" aria-pressed={mode === "live"} disabled={sending} onClick={() => mode !== "live" && select(undefined, "live")}>真实天气</button>
-          <button type="button" aria-pressed={mode === "replay"} disabled={sending} onClick={() => mode !== "replay" && select(undefined, "replay")}>历史回放</button>
+        <nav className="mode-switch" aria-label="对话模式">
+          <button type="button" aria-pressed={mode === "replay"} disabled={sending} onClick={() => mode !== "replay" && select(undefined, "replay")}>雷达研判</button>
+          <button type="button" aria-pressed={mode === "live"} disabled={sending} onClick={() => mode !== "live" && select(undefined, "live")}>公共天气</button>
         </nav>
         {history.length > 0 && <nav className="history" aria-label="最近对话">
           <h2>最近对话</h2>
@@ -342,7 +342,7 @@ export default function Chat() {
           </div>
           <div className="toolbar-context">
             {latest && <span className="current-case">{latest.case_id} · 第 {latest.cutoff} 帧</span>}
-            <span className="mode"><i /> {mode === "live" ? "真实天气" : "历史回放"}</span>
+            <span className="mode"><i /> {mode === "live" ? "公共天气" : "历史雷达回放"}</span>
           </div>
         </header>
         <div className="thread" ref={scroll} onScroll={(event) => {
@@ -375,7 +375,7 @@ export default function Chat() {
               <label htmlFor="message" className="sr-only">输入研判请求</label>
               <textarea id="message" value={draft} rows={2} maxLength={2000}
                 placeholder={mode === "live" ? "输入地点和想查的天气，或比较两个出发时段…" :
-                  latest ? "追问降雨线索、回波变化或实况…" : "直接提问，例如未来一小时可能有降雨吗？"}
+                  latest ? "追问回波走势、关注时段或已到实况…" : "选择一个个例，或问未来一小时的回波会怎么变…"}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -385,8 +385,9 @@ export default function Chat() {
                 }} />
               <div className="composer-actions">
                 <div className="quick-actions">
-                  <button type="button" onClick={() => void send("未来一小时可能有降雨吗？")} disabled={busy}>未来一小时会下雨吗？</button>
+                  {mode === "live" && <button type="button" onClick={() => void send("未来一小时可能有降雨吗？")} disabled={busy}>未来一小时会下雨吗？</button>}
                   {mode === "replay" && <>
+                    <button type="button" onClick={() => void send("未来一小时的回波会怎么变？")} disabled={busy}>未来一小时的回波</button>
                     <button type="button" onClick={() => void send("有哪些可用个例？")} disabled={busy}>查看可用个例</button>
                     {latest && <button type="button" onClick={() => void send("推进一帧")} disabled={busy}>推进一帧 <span aria-hidden="true">→</span></button>}
                   </>}
