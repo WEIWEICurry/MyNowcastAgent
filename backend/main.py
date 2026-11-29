@@ -1,8 +1,10 @@
 import asyncio
 from contextlib import asynccontextmanager
 import logging
+from typing import Literal
 from uuid import UUID
 
+import httpx
 from fastapi import FastAPI, HTTPException, Query
 from langgraph.checkpoint.sqlite import SqliteSaver
 from pydantic import BaseModel, Field, field_validator
@@ -12,6 +14,7 @@ from .llm import Analyst
 from .remote import SshTransport
 from .settings import Settings
 from .store import BusyConversation, ConflictingMessage, MissingConversation, Store
+from .weather import QWeather, WeatherService
 
 
 log = logging.getLogger(__name__)
@@ -27,7 +30,11 @@ class Message(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
-def create_app(settings=None, transport=None, analyst=None):
+class CreateConversation(BaseModel):
+    mode: Literal["live", "replay"] = "replay"
+
+
+def create_app(settings=None, transport=None, analyst=None, weather=None):
     settings = settings or Settings.from_env()
 
     @asynccontextmanager
@@ -47,8 +54,15 @@ def create_app(settings=None, transport=None, analyst=None):
                 except TimeoutError:
                     pass
 
-        with SqliteSaver.from_conn_string(str(settings.state_dir / "graph.sqlite3")) as saver:
-            engine = Agent(store, settings, analyst or Analyst(settings), transport or SshTransport(settings), saver)
+        with (
+            httpx.Client(base_url=settings.weather_url or "", headers={"X-QW-Api-Key": settings.qweather_key},
+                         timeout=8) as weather_client,
+            SqliteSaver.from_conn_string(str(settings.state_dir / "graph.sqlite3")) as saver,
+        ):
+            provider = QWeather(weather_client) if settings.weather_url and settings.qweather_key else None
+            weather_service = weather or WeatherService(provider)
+            app.state.weather = weather_service
+            engine = Agent(store, settings, analyst or Analyst(settings), transport or SshTransport(settings), saver, weather_service)
             app.state.agent = engine
             process = asyncio.create_task(work(engine))
             try:
@@ -61,11 +75,13 @@ def create_app(settings=None, transport=None, analyst=None):
 
     @app.get("/api/health")
     def health():
-        return {"status": "ready", "llm_configured": settings.llm_configured}
+        return {"status": "ready", "llm_configured": settings.llm_configured,
+                "weather_configured": app.state.weather.configured}
 
     @app.post("/api/conversations", status_code=201)
-    def create_conversation():
-        return {"conversation_id": app.state.store.create()}
+    def create_conversation(conversation: CreateConversation | None = None):
+        mode = conversation.mode if conversation else "replay"
+        return {"conversation_id": app.state.store.create(mode)}
 
     @app.post("/api/conversations/{conversation_id}/messages", status_code=202)
     def message(conversation_id: UUID, message: Message):

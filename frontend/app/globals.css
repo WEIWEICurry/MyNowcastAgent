@@ -50,6 +50,9 @@ button:focus-visible, summary:focus-visible, textarea:focus-visible { outline: 2
 }
 .new-chat span { color: var(--blue); font-size: 18px; line-height: 1; }
 .new-chat:hover:not(:disabled) { border-color: #7ba1e8; background: #f9fbff; }
+.mode-switch { display: flex; gap: 4px; padding: 3px; background: #e9eef7; border-radius: 8px; }
+.mode-switch button { flex: 1; border: 0; background: transparent; color: var(--muted); padding: 5px 3px; border-radius: 6px; font-size: 12px; }
+.mode-switch button[aria-pressed="true"] { background: white; color: var(--blue-deep); box-shadow: 0 1px 3px #15366818; }
 .history { display: grid; align-content: start; gap: 4px; overflow-y: auto; scrollbar-width: thin; }
 .history h2 { margin: 0 0 5px 8px; font-size: 11px; font-weight: 650; color: var(--quiet); }
 .history button {
@@ -225,6 +228,14 @@ button:focus-visible, summary:focus-visible, textarea:focus-visible { outline: 2
 .forecast-table .frame-selected { background: #edf3ff; color: var(--blue-deep); }
 .forecast-next { display: flex; flex-wrap: wrap; gap: 1px 8px; margin-bottom: 0; color: var(--muted); }
 .forecast-next strong { color: var(--ink); }
+.weather-windows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px; margin-bottom: 12px; }
+.weather-window { padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); background: #f5f8fc; }
+.weather-window-preferred { border-color: #98bfec; background: #eef5ff; }
+.weather-window h3 { margin: 0 0 4px; font-size: 13px; }
+.weather-window h3 span { margin-left: 5px; color: var(--blue-deep); font-size: 11px; }
+.weather-window p { margin: 0; color: var(--muted); font-size: 12px; }
+.forecast-foot a { color: var(--blue-deep); }
+.forecast-foot span { overflow-wrap: anywhere; }
 @media (max-width: 400px) {
   .forecast-metrics { gap: 4px; }
   .forecast-metrics > div { padding-inline: 5px; }

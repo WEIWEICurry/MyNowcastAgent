@@ -1,12 +1,14 @@
 # 短临雷达回波风险研判 Agent
 
-本地通过中文对话选择历史雷达个例、模拟观测逐帧到达，并自动调用匹配模型做滚动外推。FastAPI 与 LangGraph 处理会话和任务，服务器在原有模型环境中执行 GPU 推理。研判使用逐帧回波证据和版本化规则，DeepSeek 按用户问题筛选关键证据并组织复核建议。
+本地通过中文对话查未来天气、比较户外出发时段，或回放历史雷达个例。真实天气使用和风天气。历史个例模拟观测逐帧到达，由远程服务器调用匹配的雷达模型做滚动外推。FastAPI 和 LangGraph 负责会话与任务调度。
+
+通用天气与出行决策的需求、实现边界和验收方法见 [天气 Agent 设计](docs/weather-agent.md)。
 
 ## 本地启动
 
 需要 Python 3.11 或以上、Node.js 22、Windows OpenSSH 和已经配置好的服务器 SSH 登录。工作目录使用本项目根目录。部署账户和主机身份应与已经核对的 SSH 配置一致。
 
-1. 在项目根目录的 `.env` 中填入 `NOWCAST_LLM_API_KEY`。模型已设为 `deepseek-v4-flash`，API 地址为 `https://api.deepseek.com`。已有环境变量优先。修改后重启 FastAPI。
+1. 在项目根目录的 `.env` 配置需要使用的服务。真实天气使用 `NOWCAST_QWEATHER_HOST` 与 `NOWCAST_QWEATHER_API_KEY`，Host 从和风天气控制台复制。DeepSeek 使用 `NOWCAST_LLM_API_KEY`，默认模型为 `deepseek-v4-flash`。已有环境变量优先。修改后重启 FastAPI。
 2. 在第一个 PowerShell 窗口启动后端。
 
    ```powershell
@@ -23,9 +25,13 @@
    npm.cmd run dev
    ```
 
-4. 打开 [本地对话页面](http://127.0.0.1:3000)。后端的 [健康检查](http://127.0.0.1:8000/api/health) 提供 `llm_configured`。密钥未配置或 API 调用失败时，对话保留常用指令和规则摘要。
+4. 打开 [本地对话页面](http://127.0.0.1:3000)，选择“真实天气”或“历史回放”。后端的 [健康检查](http://127.0.0.1:8000/api/health) 显示 `weather_configured` 和 `llm_configured`。真实天气需要上游接口提供对应时段的数据。DeepSeek 未配置时仍可使用常见天气问法和历史回放指令。
 
 ## 演示流程
+
+真实天气可问“南京明天几点最热？”或“南京，户外活动 20 分钟，现在出发还是等 30 分钟？”。出发比较使用查询地点代表点的分钟级预报，卡片展示候选时段、完整度、降水时点和来源。
+
+切换到历史回放，以前的会话仍可读取。
 
 | 对话 | 预期行为 |
 |---|---|

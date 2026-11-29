@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import logging
 from typing import TypedDict
 
@@ -72,12 +73,13 @@ def route_reason(model):
 
 
 class Agent:
-    def __init__(self, store, settings, analyst, transport, checkpointer):
+    def __init__(self, store, settings, analyst, transport, checkpointer, weather):
         self.store = store
         self.settings = settings
         self.analyst = analyst
         self.transport = transport
         self.checkpointer = checkpointer
+        self.weather = weather
         graph = StateGraph(TurnState)
         graph.add_node("parse_intent", self.parse_intent)
         graph.add_node("route", self.route)
@@ -141,12 +143,31 @@ class Agent:
 
     def parse_intent(self, state):
         context = state["context"]
-        intent = self.analyst.interpret(state["turn"]["text"], {
+        text = state["turn"]["text"]
+        if context.get("mode") == "live":
+            return {"intent": {"action": "live_weather"}}
+        if context.get("weather", {}).get("pending"):
+            radar = local_intent(text)
+            if not (radar.case_id or radar.action in {"advance", "list_cases", "observation", "status"}):
+                return {"intent": {"action": "live_weather"}}
+        intent = self.analyst.interpret(text, {
             key: context[key] for key in ("case_id", "model", "cutoff", "pending_forecast") if key in context
         })
         return {"intent": intent.model_dump()}
 
+    def respond_to_weather(self, state):
+        context, turn = state["context"], state["turn"]
+        weather_state = context.get("weather", {})
+        intent = self.analyst.interpret_weather(turn["text"], weather_state.get("pending"))
+        reply, updated, data = self.weather.respond(intent, weather_state, datetime.fromtimestamp(turn["created"], timezone.utc))
+        outcome = {"reply": reply, "context": {**context, "weather": updated}}
+        if data:
+            outcome["weather"] = data
+        return {"outcome": outcome}
+
     def route(self, state):
+        if state["intent"]["action"] == "live_weather":
+            return self.respond_to_weather(state)
         intent = Intent.model_validate(state["intent"])
         context = state["context"]
         text = state["turn"]["text"]
@@ -155,6 +176,8 @@ class Agent:
         pending = context.get("pending_forecast")
 
         if intent.action == "forecast" and intent.live:
+            if self.weather.configured:
+                return self.respond_to_weather(state)
             return {"outcome": {
                 "reply": "这个工作台使用登记的历史雷达个例。判断你所问地点的实时天气需要当地最新观测和预报。"
                          "如果想用历史数据演练，可以选一个个例。\n\n" + model_guidance(model_id),
@@ -325,7 +348,7 @@ class Agent:
             else:
                 self.store.finish(
                     turn, outcome["reply"], outcome.get("context"), llm=outcome.get("llm", False),
-                    **({"forecast": outcome["forecast"]} if "forecast" in outcome else {}),
+                    **{key: outcome[key] for key in ("forecast", "weather") if key in outcome},
                 )
             return
 

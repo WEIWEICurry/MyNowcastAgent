@@ -9,7 +9,8 @@ from pydantic import BaseModel, Field, ValidationError
 
 from worker.registry import CASES, MODELS
 
-from .prompts import ASSESS, INTENT, SYSTEM
+from .prompts import ASSESS, INTENT, SYSTEM, WEATHER_SYSTEM
+from .weather_intent import WeatherIntent, local_weather_intent
 
 
 log = logging.getLogger(__name__)
@@ -149,7 +150,7 @@ class Analyst:
             if settings.llm_configured else None
         )
 
-    def _call(self, name, contract, instruction, payload):
+    def _call(self, name, contract, instruction, payload, *, system=SYSTEM):
         if self.client is None:
             return None
         tool = {"name": name, "description": instruction, "parameters": contract.model_json_schema()}
@@ -157,7 +158,7 @@ class Analyst:
             decision = self.client.chat.completions.create(
                 model=self.model,
                 messages=[
-                    {"role": "system", "content": f"{SYSTEM}\n{instruction}"},
+                    {"role": "system", "content": f"{system}\n{instruction}"},
                     {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
                 ],
                 tools=[{"type": "function", "function": tool}],
@@ -213,3 +214,24 @@ class Analyst:
         if not selection.evidence_ids or any(key not in facts for key in selection.evidence_ids):
             return None
         return selection
+
+    def interpret_weather(self, text, pending=None):
+        fallback = local_weather_intent(text, pending)
+        if fallback.choice or (pending and not fallback.action and (fallback.location or fallback.duration)):
+            return fallback
+        instruction = (
+            "仅提取真实天气任务的参数。hourly 查询指定地点的逐小时天气，day_offset 是用户明确指定的日期偏移。"
+            "metric 根据提问选择 hot、cold、wind 或 rain，综合天气问题时留空。"
+            "rain 查询近两小时的降水，minutes 是查询时长。compare 比较两个等长户外窗口，duration 是活动时长。"
+            "用户明确说现在和等一会时，delays 是两个从当前起算的分钟偏移。clocks 是两处明确给出的 HH:MM。"
+            "只填用户明确给出的地点、时长、日期或时间，禁止猜测地点、候选时间和活动时长。"
+            "问什么时候出发且没有候选时只填 compare，候选由系统计算。补充条件时只返回新条件。"
+        )
+        parsed = self._call(
+            "interpret_weather_request", WeatherIntent, instruction, {"message": text, "pending": pending},
+            system=WEATHER_SYSTEM,
+        )
+        if parsed is None:
+            return fallback
+        supplied = fallback.model_dump(exclude_none=True)
+        return WeatherIntent.model_validate({**parsed.model_dump(exclude_none=True), **supplied})

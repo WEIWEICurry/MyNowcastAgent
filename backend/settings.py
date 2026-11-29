@@ -2,6 +2,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -17,6 +18,8 @@ class Settings:
     threshold_dbz: float = 40.0
     area_fraction: float = 0.01
     duration: int = 2
+    qweather_host: str = ""
+    qweather_key: str = ""
 
     @classmethod
     def from_env(cls):
@@ -31,6 +34,8 @@ class Settings:
             threshold_dbz=float(os.getenv("NOWCAST_DBZ_THRESHOLD", "40")),
             area_fraction=float(os.getenv("NOWCAST_AREA_FRACTION", "0.01")),
             duration=int(os.getenv("NOWCAST_RISK_FRAMES", "2")),
+            qweather_host=os.getenv("NOWCAST_QWEATHER_HOST", "").strip(),
+            qweather_key=os.getenv("NOWCAST_QWEATHER_API_KEY", "").strip(),
         )
 
     def __post_init__(self):
@@ -44,6 +49,22 @@ class Settings:
     @property
     def llm_configured(self):
         return bool(self.api_key and self.api_model)
+
+    @property
+    def weather_url(self):
+        value = self.qweather_host.rstrip("/")
+        if not value:
+            return None
+        try:
+            parsed = urlsplit(value if "://" in value else f"https://{value}")
+        except ValueError:
+            return None
+        if (
+            parsed.scheme == "https" and not parsed.path and not parsed.query and not parsed.fragment
+            and re.fullmatch(r"[a-z0-9-]+\.qweatherapi\.com", parsed.netloc, re.IGNORECASE)
+        ):
+            return f"https://{parsed.netloc}"
+        return None
 
     @property
     def rule_version(self):

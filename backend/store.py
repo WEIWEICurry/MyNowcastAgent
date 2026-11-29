@@ -57,10 +57,10 @@ class Store:
         finally:
             db.close()
 
-    def create(self):
+    def create(self, mode="replay"):
         conversation = uuid4().hex
         with self.connect() as db:
-            db.execute("INSERT INTO conversations (id) VALUES (?)", (conversation,))
+            db.execute("INSERT INTO conversations (id, context) VALUES (?, ?)", (conversation, encode({"mode": mode})))
         return conversation
 
     def enqueue(self, conversation, turn, text):
