@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import ForecastCard, { type StructuredForecast } from "./forecast-card";
+import WeatherCard, { type WeatherResult } from "./weather-card";
 
 type ChatEvent = {
   id: number;
@@ -17,14 +18,20 @@ type ChatEvent = {
   failed?: boolean;
   llm?: boolean;
   forecast?: StructuredForecast;
+  weather?: WeatherResult;
 };
 
-type Conversation = { id: string; title: string };
+type Mode = "live" | "replay";
+type Conversation = { id: string; title: string; mode?: Mode };
 type Turn = { id: string; question?: ChatEvent; steps: ChatEvent[]; answer?: ChatEvent };
 
 const scenarios = [
   { name: "单变量回波外推", model: "KNMI · DiffCast–SimVP", frames: "6 帧观测 / 12 帧外推", prompt: "开始回放 KNMI-001" },
   { name: "双偏振联合研判", model: "NJU-CPOL · Work2", frames: "10 帧观测 / 10 帧外推", prompt: "用三变量外推 216 号事件" },
+];
+const weatherScenarios = [
+  { name: "比较出发时间", model: "现在走还是等半小时", frames: "按同样的出行时长比较", prompt: "南京，户外活动 20 分钟，现在出发还是等 30 分钟？" },
+  { name: "查询逐小时天气", model: "气温、风和降水", frames: "按地点和时间查询", prompt: "南京明天几点最热？" },
 ];
 const activeKey = "nowcast-conversation";
 const historyKey = "nowcast-conversation-history";
@@ -69,13 +76,13 @@ function RadarMark({ className = "" }: { className?: string }) {
   return <span className={`radar-mark ${className}`} aria-hidden="true"><i /></span>;
 }
 
-function Welcome({ onSend, disabled }: { onSend: (text: string) => void; disabled: boolean }) {
+function Welcome({ onSend, disabled, mode }: { onSend: (text: string) => void; disabled: boolean; mode: Mode }) {
   return (
     <div className="welcome">
       <div className="welcome-main">
         <div className="welcome-copy">
-          <h1>雷达回波研判</h1>
-          <p>选择一个历史个例，逐帧回放雷达观测，查看回波外推与风险变化。</p>
+          <h1>{mode === "live" ? "天气与出行" : "雷达回波研判"}</h1>
+          <p>{mode === "live" ? "查逐小时天气，或比较未来一小时的出发窗口。" : "选择一个历史个例，逐帧回放雷达观测，查看回波外推与风险变化。"}</p>
         </div>
         <div className="radar-figure" aria-hidden="true">
           <span className="radar-orbit" /><span className="radar-sweep" />
@@ -83,7 +90,7 @@ function Welcome({ onSend, disabled }: { onSend: (text: string) => void; disable
         </div>
       </div>
       <div className="scenarios">
-        {scenarios.map((scene, index) => (
+        {(mode === "live" ? weatherScenarios : scenarios).map((scene, index) => (
           <button className="scenario" key={scene.name} disabled={disabled} onClick={() => onSend(scene.prompt)}>
             <span className={`scenario-icon scenario-icon-${index}`} aria-hidden="true"><i /></span>
             <span className="scenario-copy">
@@ -130,6 +137,7 @@ function TaskDetails({ turn }: { turn: Turn }) {
 }
 
 function Answer({ event }: { event: ChatEvent }) {
+  if (event.weather) return <WeatherCard data={event.weather} />;
   if (event.forecast) return <ForecastCard data={event.forecast} llm={event.llm} />;
   const blocks = event.text.split(/\n\s*\n/);
   if (!event.version) return <div className={event.failed ? "answer-copy answer-failed" : "answer-copy"}>
@@ -153,6 +161,7 @@ function Answer({ event }: { event: ChatEvent }) {
 
 export default function Chat() {
   const [session, setSession] = useState<string>();
+  const [mode, setMode] = useState<Mode>("live");
   const [history, setHistory] = useState<Conversation[]>([]);
   const [events, setEvents] = useState<ChatEvent[]>([]);
   const [draft, setDraft] = useState("");
@@ -173,6 +182,7 @@ export default function Chat() {
     const entries = readHistory();
     setHistory(stored && !entries.some((entry) => entry.id === stored) ? [{ id: stored, title: untitled }, ...entries] : entries);
     currentSession.current = stored;
+    if (stored) setMode(entries.find((entry) => entry.id === stored)?.mode ?? "replay");
     setSession(stored);
   }, []);
 
@@ -209,7 +219,7 @@ export default function Chat() {
             localStorage.setItem(historyKey, JSON.stringify(updated));
             return updated;
           });
-          select(undefined);
+          select(undefined, mode);
           return;
         }
         setPollWarning(true);
@@ -221,12 +231,13 @@ export default function Chat() {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [session]);
+  }, [session, mode]);
 
   useEffect(() => {
     const container = scroll.current;
     if (!container || !followScroll.current) return;
-    const report = events.at(-1)?.forecast && container.querySelector(".turn:last-child .forecast-report");
+    const answer = events.at(-1);
+    const report = (answer?.forecast || answer?.weather) && container.querySelector(".turn:last-child .forecast-report");
     if (report) {
       container.scrollTop += report.getBoundingClientRect().top - container.getBoundingClientRect().top - 12;
     } else {
@@ -242,8 +253,8 @@ export default function Chat() {
   const latest = events.findLast((event) => event.kind === "assistant" && event.case_id);
   const busy = sending || Boolean(pending);
 
-  function select(id: string | undefined) {
-    if (currentSession.current !== id) {
+  function select(id: string | undefined, nextMode: Mode) {
+    if (currentSession.current !== id || mode !== nextMode) {
       currentSession.current = id;
       cursor.current = 0;
       followScroll.current = true;
@@ -251,6 +262,7 @@ export default function Chat() {
       if (id) localStorage.setItem(activeKey, id);
       else localStorage.removeItem(activeKey);
       setSession(id);
+      setMode(nextMode);
       setEvents([]);
       setSent(undefined);
       setDraft("");
@@ -269,9 +281,11 @@ export default function Chat() {
     try {
       let id = currentSession.current;
       if (!id) {
-        id = (await request<{ conversation_id: string }>("/api/conversations", { method: "POST" })).conversation_id;
-        select(id);
-        const entry = { id, title: text };
+        id = (await request<{ conversation_id: string }>("/api/conversations", {
+          method: "POST", body: JSON.stringify({ mode }),
+        })).conversation_id;
+        select(id, mode);
+        const entry = { id, title: text, mode };
         setHistory((entries) => {
           const updated = [entry, ...entries].slice(0, 30);
           localStorage.setItem(historyKey, JSON.stringify(updated));
@@ -305,13 +319,17 @@ export default function Chat() {
       {showHistory && <button className="scrim" aria-label="关闭对话历史" onClick={() => setShowHistory(false)} />}
       <aside className={`sidebar ${showHistory ? "sidebar-open" : ""}`} aria-label="对话历史">
         <div className="brand"><RadarMark /><div><strong>Nowcast</strong><span>短临雷达研判</span></div></div>
-        <button className="new-chat" disabled={sending} onClick={() => select(undefined)}>
+        <button className="new-chat" disabled={sending} onClick={() => select(undefined, mode)}>
           <span aria-hidden="true">＋</span> 新建对话
         </button>
+        <nav className="mode-switch" aria-label="天气模式">
+          <button type="button" aria-pressed={mode === "live"} disabled={sending} onClick={() => mode !== "live" && select(undefined, "live")}>真实天气</button>
+          <button type="button" aria-pressed={mode === "replay"} disabled={sending} onClick={() => mode !== "replay" && select(undefined, "replay")}>历史回放</button>
+        </nav>
         {history.length > 0 && <nav className="history" aria-label="最近对话">
           <h2>最近对话</h2>
           {history.map((entry) => <button key={entry.id} title={entry.title} className={entry.id === session ? "selected" : ""}
-            aria-current={entry.id === session ? "page" : undefined} disabled={sending} onClick={() => select(entry.id)}>
+            aria-current={entry.id === session ? "page" : undefined} disabled={sending} onClick={() => select(entry.id, entry.mode ?? "replay")}>
             <span className="chat-icon" aria-hidden="true" /><span>{entry.title}</span>
           </button>)}
         </nav>}
@@ -324,14 +342,14 @@ export default function Chat() {
           </div>
           <div className="toolbar-context">
             {latest && <span className="current-case">{latest.case_id} · 第 {latest.cutoff} 帧</span>}
-            <span className="mode"><i /> 历史回放</span>
+            <span className="mode"><i /> {mode === "live" ? "真实天气" : "历史回放"}</span>
           </div>
         </header>
         <div className="thread" ref={scroll} onScroll={(event) => {
           const node = event.currentTarget;
           followScroll.current = node.scrollHeight - node.scrollTop - node.clientHeight < 90;
         }}>
-          {!turns.length && !pending && <Welcome disabled={busy} onSend={(text) => void send(text)} />}
+          {!turns.length && !pending && <Welcome mode={mode} disabled={busy} onSend={(text) => void send(text)} />}
           <div className="turns" role="log" aria-live="polite" aria-label="对话记录">
             {turns.map((turn) => <article className="turn" key={turn.id}>
               {turn.question && <div className="user-message">{turn.question.text}</div>}
@@ -356,7 +374,8 @@ export default function Chat() {
             <form className="composer" onSubmit={submit}>
               <label htmlFor="message" className="sr-only">输入研判请求</label>
               <textarea id="message" value={draft} rows={2} maxLength={2000}
-                placeholder={latest ? "追问降雨线索、回波变化或实况…" : "直接提问，例如未来一小时可能有降雨吗？"}
+                placeholder={mode === "live" ? "输入地点和想查的天气，或比较两个出发时段…" :
+                  latest ? "追问降雨线索、回波变化或实况…" : "直接提问，例如未来一小时可能有降雨吗？"}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -367,13 +386,15 @@ export default function Chat() {
               <div className="composer-actions">
                 <div className="quick-actions">
                   <button type="button" onClick={() => void send("未来一小时可能有降雨吗？")} disabled={busy}>未来一小时会下雨吗？</button>
-                  <button type="button" onClick={() => void send("有哪些可用个例？")} disabled={busy}>查看可用个例</button>
-                  {latest && <button type="button" onClick={() => void send("推进一帧")} disabled={busy}>推进一帧 <span aria-hidden="true">→</span></button>}
+                  {mode === "replay" && <>
+                    <button type="button" onClick={() => void send("有哪些可用个例？")} disabled={busy}>查看可用个例</button>
+                    {latest && <button type="button" onClick={() => void send("推进一帧")} disabled={busy}>推进一帧 <span aria-hidden="true">→</span></button>}
+                  </>}
                 </div>
                 <button className="send" type="submit" disabled={busy || !draft.trim()} aria-label="发送消息">↑</button>
               </div>
             </form>
-            <p className="scope">历史回放用于研究研判，预报时效相对于起报时刻。</p>
+            <p className="scope">{mode === "live" ? "按查询地点显示预报和出行时段依据。" : "历史回放用于研究研判，预报时效相对于起报时刻。"}</p>
           </div>
         </div>
       </main>
