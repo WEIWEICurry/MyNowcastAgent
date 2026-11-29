@@ -61,7 +61,7 @@ class Settings:
             return None
         if (
             parsed.scheme == "https" and not parsed.path and not parsed.query and not parsed.fragment
-            and re.fullmatch(r"[a-z0-9-]+\.qweatherapi\.com", parsed.netloc, re.IGNORECASE)
+            and re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+qweatherapi\.com", parsed.netloc, re.IGNORECASE | re.ASCII)
         ):
             return f"https://{parsed.netloc}"
         return None

@@ -32,7 +32,7 @@
 2. “未来一小时会下雨吗”在缺地点时问一次，回复“南京”后延续降水任务。
 3. “南京，户外活动 20 分钟，现在出发还是等 30 分钟”返回两个完整窗口，能核查推荐依据。
 4. 覆盖候选窗口并列、开始时间跨午夜、位置重名、分钟资料不齐、缺少配置与外部接口报错。验证有候选时间但缺活动时长时的追问。
-5. 历史回放保持模型选取、帧时效与报告。测试应先用固定接口样本验证，然后用本地凭据验证实际天气请求。
+5. 历史回放保持模型选取、帧时效与报告。测试应先用固定接口样本验证，然后用本地凭据验证实际天气请求。配置检查接受控制台分配的多级 `qweatherapi.com` 子域名，并拒绝外部域名及附带接口路径的地址。
 
 ## 第二阶段
 
@@ -40,4 +40,4 @@
 
 ## 接口依据
 
-[城市搜索](https://dev.qweather.com/docs/api/geoapi/city-lookup/) · [逐小时天气](https://dev.qweather.com/docs/api/weather/weather-hourly-forecast/) · [分钟级降水](https://dev.qweather.com/docs/api/minutely/minutely-precipitation/) · [身份认证](https://dev.qweather.com/docs/configuration/authentication/)
+[城市搜索](https://dev.qweather.com/docs/api/geoapi/city-lookup/) · [逐小时天气](https://dev.qweather.com/docs/api/weather/weather-hourly-forecast/) · [分钟级降水](https://dev.qweather.com/docs/api/minutely/minutely-precipitation/) · [API Host](https://dev.qweather.com/docs/configuration/api-host/) · [身份认证](https://dev.qweather.com/docs/configuration/authentication/)

@@ -146,6 +146,22 @@ class WeatherTests(unittest.TestCase):
             self.assertIn("暂时无法提供预报", text)
             self.assertIsNone(data)
 
+    def test_weather_host_accepts_console_assigned_subdomains(self):
+        for hostname in ("mock.qweatherapi.com", "https://example.xy.qweatherapi.com/"):
+            with self.subTest(hostname=hostname):
+                settings = Settings(Path("unused"), None, None, "", None, "", qweather_host=hostname)
+                expected = hostname if hostname.startswith("https://") else f"https://{hostname}"
+                self.assertEqual(settings.weather_url, expected.rstrip("/"))
+
+        for hostname in (
+            "qweatherapi.com", "http://example.xy.qweatherapi.com", "example.xy.qweatherapi.com/path",
+            "example.xy.qweatherapi.com.evil.example", "example.xy.qweatherapi.com@evil.example",
+            "example..qweatherapi.com", "example.xy.qweatherapi.com:8443",
+        ):
+            with self.subTest(hostname=hostname):
+                settings = Settings(Path("unused"), None, None, "", None, "", qweather_host=hostname)
+                self.assertIsNone(settings.weather_url)
+
 
 if __name__ == "__main__":
     unittest.main()

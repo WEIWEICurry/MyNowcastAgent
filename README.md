@@ -8,7 +8,7 @@
 
 需要 Python 3.11 或以上、Node.js 22、Windows OpenSSH 和已经配置好的服务器 SSH 登录。工作目录使用本项目根目录。部署账户和主机身份应与已经核对的 SSH 配置一致。
 
-1. 在项目根目录的 `.env` 配置需要使用的服务。真实天气使用 `NOWCAST_QWEATHER_HOST` 与 `NOWCAST_QWEATHER_API_KEY`，Host 从和风天气控制台复制。DeepSeek 使用 `NOWCAST_LLM_API_KEY`，默认模型为 `deepseek-v4-flash`。已有环境变量优先。修改后重启 FastAPI。
+1. 在项目根目录的 `.env` 配置需要使用的服务。真实天气使用 `NOWCAST_QWEATHER_HOST` 与 `NOWCAST_QWEATHER_API_KEY`。从和风天气控制台复制完整的专属域名，例如 `h2a9cf3mhs.xy.qweatherapi.com`，可带 `https://`，无需添加接口路径。DeepSeek 使用 `NOWCAST_LLM_API_KEY`，默认模型为 `deepseek-v4-flash`。已有环境变量优先。修改后重启 FastAPI。
 2. 在第一个 PowerShell 窗口启动后端。
 
    ```powershell
