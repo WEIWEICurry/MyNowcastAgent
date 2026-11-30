@@ -197,6 +197,9 @@ class ReplayTests(unittest.TestCase):
                 report = reply["forecast"]
                 self.assertEqual(len(report["frames"]), 12)
                 self.assertEqual(report["frame_interval_minutes"], 5)
+                self.assertEqual(report["model_input"], {
+                    "label": "DiffCast–SimVP 单变量", "domain": "KNMI", "channels": ["dBZ"], "history": 6,
+                })
                 self.assertEqual(report["risk_window"], {"start": 1, "end": 12, "region": "网格右上"})
                 self.assertFalse(report["reused"])
 
@@ -223,6 +226,7 @@ class ReplayTests(unittest.TestCase):
                 old_replies = {event["turn_id"]: event for event in history if event["kind"] == "assistant"}
                 self.assertEqual(old_replies[first]["forecast"]["cutoff"], 6)
                 self.assertEqual(old_replies[first]["forecast"]["frame_interval_minutes"], 5)
+                self.assertEqual(old_replies[first]["forecast"]["model_input"], report["model_input"])
                 self.assertFalse(old_replies[first]["forecast"]["reused"])
                 self.assertEqual(old_replies[question]["forecast"]["cutoff"], 7)
                 self.assertEqual(old_replies[question]["forecast"]["focus_lead"], 5)
@@ -294,6 +298,9 @@ class ReplayTests(unittest.TestCase):
                 self.assertIn("一小时", result["text"])
                 self.assertIn("10 个预报帧", result["text"])
                 self.assertEqual(result["forecast"]["frame_interval_minutes"], 6)
+                self.assertEqual(result["forecast"]["model_input"], {
+                    "label": "Work2 双偏振", "domain": "NJU-CPOL", "channels": ["dBZ", "KDP", "ZDR"], "history": 10,
+                })
                 self.assertIn("60 分钟", result["forecast"]["scope"])
                 self.assertIn("地面是否降雨", result["text"])
                 events = client.get(f"/api/conversations/{chat}/events").json()["events"]

@@ -178,6 +178,8 @@ button:focus-visible, summary:focus-visible, textarea:focus-visible { outline: 2
 
 .forecast-report { padding: 17px; }
 .forecast-report .forecast-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.forecast-model { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; margin: 0 0 11px; font-size: 12px; color: var(--muted); }
+.forecast-model strong { color: var(--blue-deep); }
 .forecast-scope, .forecast-summary, .forecast-comparison, .forecast-next {
   font-size: 13px; line-height: 1.65; margin: 0 0 11px; overflow-wrap: anywhere;
 }
