@@ -64,6 +64,8 @@ MS_DIMNet 需要 `nowcast` 环境、已评估的 `ckpt-26640.pt` 和配套的 `c
 
 在服务器的 Worker 目录可以用对应模型环境执行 `python verify_initial.py cikm jobs/<任务编号>/forecast.npz` 复算 `CIKM-001` 首次起报。Work2 的复核使用 `work2` 参数和该模型环境。滚动起报可分别检查 CIKM 截止第 5、6 帧以及 NJU-CPOL 截止第 10、11 帧。
 
+`CIKM-001` 已通过 Agent 对话实测首次起报和推进一帧。两次均生成 10 帧预报，滚动结果对齐了 9 个共同目标帧。首窗有效网格输出为 `10 × 101 × 101`，使用原项目 CIKM 加载器复算的最大绝对差为 `0.0`。
+
 ## 本地验收
 
 ```powershell
