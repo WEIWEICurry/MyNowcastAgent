@@ -2,11 +2,11 @@
   "gpu": 1,
   "timeout_seconds": 900,
   "models": {
-    "forecast_knmi_dbz": {
+    "forecast_cikm_dbz": {
       "python": "/opt/conda/envs/nowcast/bin/python",
-      "code": "/srv/models/DiffCast",
-      "weights": "/srv/weights/ckpt-19780.pt",
-      "data": "/srv/datasets/KNMI/test"
+      "code": "/srv/models/MS_DIMNet",
+      "weights": "/srv/weights/ckpt-26640.pt",
+      "data": "/srv/datasets/cikm.h5"
     },
     "forecast_njucpol_dualpol": {
       "python": "/opt/conda/envs/work2/bin/python",

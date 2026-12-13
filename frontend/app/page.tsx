@@ -26,7 +26,7 @@ type Conversation = { id: string; title: string; mode?: Mode };
 type Turn = { id: string; question?: ChatEvent; steps: ChatEvent[]; answer?: ChatEvent };
 
 const scenarios = [
-  { name: "跟踪相对高回波", model: "KNMI · DiffCast–SimVP · dBZ 单变量输入", frames: "6 帧观测 → 12 帧外推 · 每帧 5 分钟", prompt: "用 KNMI-001 看未来一小时的回波变化。" },
+  { name: "跟踪相对高回波", model: "RadarCIKM · MS_DIMNet · dBZ 单变量输入", frames: "5 帧观测 → 10 帧外推 · 每帧 6 分钟", prompt: "用 CIKM-001 看未来一小时的回波变化。" },
   { name: "识别强回波时段", model: "NJU-CPOL · Work2 · dBZ、KDP、ZDR 三变量输入", frames: "10 帧观测 → 10 帧外推 · 每帧 6 分钟", prompt: "用 NJU-216-000 看未来一小时的强回波。" },
 ];
 const weatherScenarios = [

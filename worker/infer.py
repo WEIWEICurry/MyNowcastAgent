@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import sys
 from time import monotonic
-from types import SimpleNamespace
 
 from config import model_paths
 from registry import validate_window
@@ -17,38 +16,53 @@ def progress(step):
     print(f"{monotonic():.2f} {step}", flush=True)
 
 
-def forecast_knmi(case, model, cutoff, torch, np, paths):
+def load_msdimnet(model, torch, paths):
     sys.path.insert(0, str(paths["code"]))
-    from knmi_test_common import build_model, center_crop_101
-    from PIL import Image
-    from torchvision.transforms import CenterCrop
+    from datasets.dataset_cikm import PIXEL_SCALE
+    from models.ms_dimnet import get_model
+
+    progress("loading MS_DIMNet weights")
+    checkpoint = torch.load(paths["weights"], map_location="cpu", weights_only=True)
+    config = checkpoint["args"]
+    expected = ("cikm", 1, 128, model["history"], model["horizon"], "fp16")
+    actual = tuple(config[key] for key in ("dataset", "img_channel", "img_size", "frames_in", "frames_out", "mixed_precision"))
+    if actual != expected or checkpoint["step"] != 26640:
+        raise ValueError("MS_DIMNet 权重与冻结评估配置不匹配")
+    predictor = get_model(
+        in_shape=(1, 128, 128), T_in=model["history"], T_out=model["horizon"],
+        hidden_dims=config["hidden_dims"], history_len=config["history_len"],
+        attn_pool_size=config["attn_pool_size"], pixel_scale=PIXEL_SCALE,
+    )
+    predictor.load_state_dict(checkpoint["ema"], strict=True)
+    return predictor.cuda().eval()
+
+
+def predict_msdimnet(predictor, inputs, torch):
+    with torch.inference_mode(), torch.autocast(device_type="cuda", dtype=torch.float16):
+        prediction, _ = predictor.predict(inputs.cuda(), compute_loss=False)
+    # Native preprocessing pads 13 pixels before and 14 after the 101-pixel grid.
+    return prediction[0, :, 0, 13:114, 13:114].float().cpu().numpy()
+
+
+def forecast_cikm(case, model, cutoff, torch, np, paths):
+    import h5py
+
+    sys.path.insert(0, str(paths["code"]))
+    from datasets.dataset_cikm import center_pad_crop
 
     history = model["history"]
-    transform = CenterCrop((128, 128))
-
-    def read(frame_number):
-        with Image.open(paths["data"] / case["source"] / f"img_{frame_number}.png") as image:
-            return np.asarray(image.convert("L"), dtype=np.float32) / np.float32(255)
-
-    raw = np.stack([read(i) for i in range(cutoff - history + 1, cutoff + 1)])
-    if raw.shape != (history, 101, 101):
-        raise ValueError("KNMI 输入网格与权重不兼容")
-    initial = raw if cutoff == history else np.stack([read(i) for i in range(1, history + 1)])
+    with h5py.File(paths["data"], "r") as h5:
+        sample = h5["test"][case["source"]]
+        if sample.shape != (case["frames"], 101, 101) or sample.dtype != np.uint8:
+            raise ValueError("RadarCIKM 样本网格或编码与权重不兼容")
+        raw = sample[cutoff - history:cutoff].astype(np.float32) / np.float32(255)
+        initial = raw if cutoff == history else sample[:history].astype(np.float32) / np.float32(255)
     positive = initial[initial > 0]
     threshold = float(np.percentile(positive, 95)) if positive.size else None
-    input_tensor = transform(torch.from_numpy(raw))[:, None][None].to("cuda")
-    torch.manual_seed(0)
-    args = SimpleNamespace(
-        img_channel=1, img_size=128, frames_in=history, frames_out=model["horizon"],
-        use_diff=True, checkpoint=str(paths["weights"]),
-    )
-    progress("loading DiffCast weights")
-    predictor = build_model(args, torch.device("cuda"))
-    progress("forecasting DiffCast")
-    with torch.no_grad():
-        predicted, _ = predictor.predict(frames_in=input_tensor, compute_loss=False, T_out=model["horizon"])
-        predicted = center_crop_101(predicted.clamp(0, 1))[0, :, 0].cpu().numpy()
-    return predicted, raw[-1], np.ones((101, 101), dtype=bool), threshold
+    inputs = center_pad_crop(torch.from_numpy(raw), 128)[None, :, None]
+    predictor = load_msdimnet(model, torch, paths)
+    progress("forecasting MS_DIMNet")
+    return predict_msdimnet(predictor, inputs, torch), raw[-1], np.ones((101, 101), dtype=bool), threshold
 
 
 def forecast_work2(case, model, cutoff, threshold_dbz, torch, np, paths):
@@ -116,8 +130,8 @@ def main():
     progress("checking CUDA")
     if not torch.cuda.is_available():
         raise RuntimeError("远程 CUDA 不可用")
-    if args.model == "forecast_knmi_dbz":
-        result = forecast_knmi(case, model, args.cutoff, torch, np, paths)
+    if args.model == "forecast_cikm_dbz":
+        result = forecast_cikm(case, model, args.cutoff, torch, np, paths)
     else:
         result = forecast_work2(case, model, args.cutoff, args.threshold, torch, np, paths)
     predicted, observed, mask, threshold = result
