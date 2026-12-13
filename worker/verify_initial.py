@@ -4,28 +4,25 @@ import argparse
 import json
 from pathlib import Path
 import sys
-from types import SimpleNamespace
 
 from config import model_paths
+from infer import load_msdimnet, predict_msdimnet
+from registry import MODELS
 
 
-def knmi_reference(torch):
-    paths = model_paths("forecast_knmi_dbz")
+def cikm_reference(torch):
+    model = "forecast_cikm_dbz"
+    paths = model_paths(model)
     sys.path.insert(0, str(paths["code"]))
-    from knmi_test_common import KNMI, build_model, center_crop_101, get_seq_tensor
+    from datasets.dataset_cikm import CIKM
 
-    dataset = KNMI(str(paths["data"].parent), split="test", img_size=128, seq_len=18)
-    if Path(dataset.sample_dirs[0]).name != "sample_1":
-        raise ValueError("unexpected first KNMI sample")
-    device = torch.device("cuda")
-    args = SimpleNamespace(img_channel=1, img_size=128, frames_in=6, frames_out=12,
-                           use_diff=True, checkpoint=str(paths["weights"]))
-    torch.manual_seed(0)
-    predictor = build_model(args, device)
-    inputs = get_seq_tensor({"frames": dataset[0][None]}, device, 1)[:, :6]
-    with torch.no_grad():
-        result, _ = predictor.predict(frames_in=inputs, compute_loss=False, T_out=12)
-    return center_crop_101(result.clamp(0, 1))[0, :, 0].cpu().numpy()
+    dataset = CIKM(paths["data"], split="test", img_size=128)
+    try:
+        inputs = dataset[0][None, :MODELS[model]["history"]]
+    finally:
+        dataset.close()
+    predictor = load_msdimnet(MODELS[model], torch, paths)
+    return predict_msdimnet(predictor, inputs, torch)
 
 
 def work2_reference(torch):
@@ -54,16 +51,16 @@ def work2_reference(torch):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("model", choices=("knmi", "work2"))
+    parser.add_argument("model", choices=("cikm", "work2"))
     parser.add_argument("artifact", type=Path)
     args = parser.parse_args()
     import numpy as np
     import torch
 
-    expected = knmi_reference(torch) if args.model == "knmi" else work2_reference(torch)
+    expected = cikm_reference(torch) if args.model == "cikm" else work2_reference(torch)
     with np.load(args.artifact, allow_pickle=False) as archive:
         actual = archive["prediction"]
-    atol = 1e-6 if args.model == "knmi" else 1e-4
+    atol = 1e-6 if args.model == "cikm" else 1e-4
     print(json.dumps({"model": args.model, "shape": actual.shape, "max_abs_error": float(np.max(np.abs(expected - actual)))}))
     np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=atol)
 

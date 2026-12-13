@@ -14,13 +14,13 @@ from .weather_intent import WeatherIntent, local_weather_intent
 
 
 log = logging.getLogger(__name__)
-CASE_REFERENCE = re.compile(r"(?<![a-z0-9-])(?:knmi-\d+|nju-\d+(?:-\d+)?)(?![a-z0-9-])")
+CASE_REFERENCE = re.compile(r"(?<![a-z0-9-])(?:(?:knmi|cikm)-\d+|nju-\d+(?:-\d+)?)(?![a-z0-9-])")
 
 
 class Intent(BaseModel):
     action: Literal["list_cases", "begin", "advance", "forecast", "status", "result", "observation", "help"]
     case_id: str | None = None
-    model: Literal["forecast_knmi_dbz", "forecast_njucpol_dualpol"] | None = None
+    model: Literal["forecast_cikm_dbz", "forecast_njucpol_dualpol"] | None = None
     lead: int | None = Field(default=None, ge=1, le=12)
     observation_frame: int | None = Field(default=None, ge=1, le=20)
     topic: Literal["rain", "echo"] | None = None
@@ -39,10 +39,10 @@ def case_candidates(text):
     for case_id, case in CASES.items():
         if re.search(re.escape(case["source"].lower()) + r"(?!\d)", text):
             candidates.add(case_id)
-        if case["domain"] == "KNMI":
+        if case["domain"] == "RadarCIKM":
             index = int(case_id.split("-")[1])
             alias = (str(index), "一二三"[index - 1])
-            if re.search(r"knmi\s*(?:的)?\s*第?\s*(?:" + "|".join(alias) + r")\s*(?:号|个|$)", text):
+            if re.search(r"(?:radar)?cikm\s*(?:的)?\s*第?\s*(?:" + "|".join(alias) + r")\s*(?:号|个|$)", text):
                 candidates.add(case_id)
         elif re.search(r"(?<!\d)" + case_id.split("-")[1] + r"\s*(?:号|(?:号\s*)?(?:个例|事件))", text):
             candidates.add(case_id)
@@ -82,8 +82,8 @@ def local_intent(message):
     model = None
     if re.search(r"双偏振|三变量|多变量|work2|forecast_njucpol_dualpol|kdp.{0,10}zdr|nju[- ]?cpol", text):
         model = "forecast_njucpol_dualpol"
-    if re.search(r"单变量|diffcast|forecast_knmi_dbz|(?:只用|只有|仅有|仅用|只拿到)\s*(?:dbz|反射率)|反射率单通道|knmi(?!-)", text):
-        model = "forecast_knmi_dbz" if model is None else None
+    if re.search(r"单变量|ms[ _-]?dimnet|forecast_cikm_dbz|(?:只用|只有|仅有|仅用|只拿到)\s*(?:dbz|反射率)|反射率单通道|cikm(?!-)", text):
+        model = "forecast_cikm_dbz" if model is None else None
     minutes = requested_minutes(text)
     rain = re.search(r"降水|降雨|下雨|有雨|没雨|雨量|雨势|雨停|停雨|雨会|雨变|雨.{0,6}(?:持续|继续|停|还下)|[大小暴阵雷]雨|带伞|淋雨", text)
     future = minutes or re.search(
@@ -125,7 +125,7 @@ def local_intent(message):
     elif re.search(r"怎么|如何|区别|为什么|支持|介绍|是什么", text):
         action = "help"
     elif case_id or re.search(r"回放|起报|外推|开始监测|^开始", text) or (
-        model and re.fullmatch(r"(?:那就|就)?(?:先)?(?:选|用)?\s*(?:双偏振|三变量|单变量|work2|diffcast)(?:那个|模型)?[吧。！! ]*", text)
+        model and re.fullmatch(r"(?:那就|就)?(?:先)?(?:选|用)?\s*(?:双偏振|三变量|单变量|work2|ms[ _-]?dimnet)(?:那个|模型)?[吧。！! ]*", text)
     ):
         action = "begin"
     else:
@@ -197,7 +197,7 @@ class Analyst:
             result.action = "forecast"
             result.topic = fallback.topic
             result.minutes = fallback.minutes or result.minutes
-            if not fallback.case_id and not re.search(r"knmi|nju|样本|个例|事件|编号", text, re.IGNORECASE):
+            if not fallback.case_id and not re.search(r"knmi|cikm|nju|样本|个例|事件|编号", text, re.IGNORECASE):
                 result.case_id = None
         if result.action == "forecast" and result.minutes is not None and "帧" not in text:
             result.lead = None

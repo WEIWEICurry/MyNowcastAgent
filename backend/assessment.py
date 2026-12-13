@@ -2,7 +2,7 @@ from statistics import fmean
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
-from worker.registry import CASES, DATASETS, MODELS
+from worker.registry import CASE_DOMAINS, DATASETS, REPORT_MODELS
 
 
 Region = Literal["网格左上", "网格右上", "网格左下", "网格右下"]
@@ -35,7 +35,7 @@ class ForecastResult(BaseModel):
 
     @property
     def frame_interval_minutes(self):
-        return DATASETS[CASES[self.case_id]["domain"]]["frame_interval_minutes"]
+        return DATASETS[CASE_DOMAINS[self.case_id]]["frame_interval_minutes"]
 
     def lead_minutes(self, lead):
         return self.frame_interval_minutes * lead
@@ -142,7 +142,7 @@ REVIEWS = {
 
 
 def question_scope(question, result):
-    model = MODELS[result.model]
+    model = REPORT_MODELS[result.model]
     minutes = question.get("minutes")
     interval, horizon = result.frame_interval_minutes, result.lead_minutes(result.horizon)
     scope = f'本次使用 {model["label"]}，每 {interval} 分钟一帧，最远预报到起报后 {horizon} 分钟（{result.horizon} 个预报帧）。'
@@ -160,7 +160,7 @@ def question_scope(question, result):
         detail = (
             "Work2 用双偏振观测外推 dBZ，可作为强回波研判的线索。"
             if result.unit == "dBZ" else
-            "DiffCast 的归一化回波提供了相对强弱和变化趋势。"
+            "归一化回波提供了相对强弱和变化趋势。"
         )
         scope += f"{detail}判定地面是否降雨或估计雨量还需要额外的降水观测或经校准的估计。"
     return scope
@@ -172,7 +172,7 @@ def forecast_heading(result):
 
 def forecast_presentation(assessment, result, lead, recommendation, question=None, *, reused=False):
     facts = assessment["facts"]
-    model = MODELS[result.model]
+    model = REPORT_MODELS[result.model]
     return {
         **result.model_dump(include={"case_id", "cutoff", "version", "unit", "threshold", "observation", "frames"}),
         "frame_interval_minutes": result.frame_interval_minutes,
