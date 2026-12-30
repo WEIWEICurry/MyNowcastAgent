@@ -46,6 +46,33 @@ class Store:
                 );
             """)
 
+            if "title" not in {r["name"] for r in db.execute("PRAGMA table_info(conversations)")}:
+                db.execute("ALTER TABLE conversations ADD COLUMN title TEXT")
+
+    def rename(self, conversation, title):
+        with self.connect() as db:
+            if not db.execute("UPDATE conversations SET title=? WHERE id=?", (title, conversation)).rowcount:
+                raise MissingConversation()
+
+    def delete(self, conversation):
+        with self.connect() as db:
+            db.execute("ATTACH DATABASE ? AS graph", (str(self.path.with_name("graph.sqlite3")),))
+            db.execute("BEGIN IMMEDIATE")
+            key = (conversation,)
+            if not db.execute("SELECT 1 FROM conversations WHERE id=?", key).fetchone():
+                raise MissingConversation()
+            if db.execute("SELECT 1 FROM turns WHERE conversation=? AND phase <> 'done'", key).fetchone():
+                raise BusyConversation()
+            # SqliteSaver creates its tables lazily. Each turn has its own graph thread.
+            tables = {r["name"] for r in db.execute("SELECT name FROM graph.sqlite_master WHERE type='table'")}
+            for table in ("writes", "checkpoints"):
+                if table in tables:
+                    db.execute(f"DELETE FROM graph.{table} WHERE thread_id IN "
+                               "(SELECT id FROM turns WHERE conversation=?)", key)
+            db.execute("DELETE FROM events WHERE conversation=?", key)
+            db.execute("DELETE FROM turns WHERE conversation=?", key)
+            db.execute("DELETE FROM conversations WHERE id=?", key)
+
     @contextmanager
     def connect(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -87,6 +114,11 @@ class Store:
             if row is None:
                 raise MissingConversation()
             return json.loads(row[0])
+
+    def title(self, conversation):
+        with self.connect() as db:
+            row = db.execute("SELECT title FROM conversations WHERE id=?", (conversation,)).fetchone()
+            return row["title"] if row else None
 
     def events(self, conversation, after):
         with self.connect() as db:

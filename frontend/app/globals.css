@@ -446,3 +446,19 @@ button:focus-visible, summary:focus-visible, textarea:focus-visible { outline: 2
  .home-options {margin-top:14px}
  .duty-turns .assistant:has(.duty) .assistant-avatar {display:none}
 }
+
+.history-row {display:grid;grid-template-columns:minmax(0,1fr) 32px;align-items:center}
+.history .manage-chat {justify-content:center;font-weight:800;font-size:16px;padding:4px}
+.chat-dialog {width:min(400px,92vw);border:1px solid var(--line);border-radius:16px;padding:24px;color:var(--ink);box-shadow:0 18px 75px #102c5233}
+.chat-dialog::backdrop {background:#0b1f3c60}
+.chat-dialog h2 {font-size:18px;margin:0 0 16px}
+.chat-dialog strong {display:block;max-height:110px;overflow:auto;overflow-wrap:anywhere}
+.chat-dialog p,.chat-dialog label {font-size:14px;color:var(--muted)}
+.chat-dialog input {display:block;width:100%;margin-top:6px;border:1px solid #bccce2;padding:10px;font:inherit;color:var(--ink);border-radius:8px}
+.chat-dialog form>div {display:flex;justify-content:flex-end;gap:8px;margin-top:22px}
+.chat-dialog button {border:0;border-radius:8px;background:#eff3fa;padding:8px 13px;font-size:14px}
+.chat-dialog .save {background:var(--blue);color:white}
+.chat-dialog .remove,.chat-dialog [role=alert] {color:#b02236}
+.chat-dialog .remove {margin-right:auto;background:#fff3f4}
+.chat-dialog .danger {background:#b02236;color:white}
+.chat-dialog button:disabled {opacity:.5}

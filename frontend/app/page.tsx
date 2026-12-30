@@ -25,7 +25,7 @@ type ChatEvent = {
 };
 
 type Mode = "live" | "replay";
-type Conversation = { id: string; title: string; mode?: Mode };
+type Conversation = { renamed?: boolean; id: string; title: string; mode?: Mode };
 type Turn = { id: string; question?: ChatEvent; steps: ChatEvent[]; answer?: ChatEvent };
 
 const scenarios = [
@@ -193,6 +193,12 @@ function Answer({ event, send }: { event: ChatEvent; send?:(s:string)=>void }) {
 export default function Chat() {
   const [session, setSession] = useState<string>();
   const [mode, setMode] = useState<Mode>("replay");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [editing,setEditing] = useState<Conversation>();
+  const [title,setTitle] = useState("");
+  const [deleting,setDeleting] = useState(false);
+  const [saving,setSaving] = useState(false);
+  const [manageError,setManageError] = useState("");
   const [history, setHistory] = useState<Conversation[]>([]);
   const [events, setEvents] = useState<ChatEvent[]>([]);
   const [draft, setDraft] = useState("");
@@ -223,19 +229,23 @@ export default function Chat() {
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        const packet = await request<{ events: ChatEvent[] }>(
+        const packet = await request<{ events: ChatEvent[]; title?: string }>(
           `/api/conversations/${session}/events?after=${cursor.current}`, { signal: controller.signal },
         );
         if (controller.signal.aborted || currentSession.current !== session) return;
         setPollWarning(false);
         const latest = packet.events.at(-1);
+        if (packet.title) {
+          const saved = packet.title;
+          setHistory(entries => entries.map(e => e.id===session ? {...e,title:saved,renamed:true} : e));
+        }
         if (latest) {
           cursor.current = latest.id;
           setEvents((earlier) => [...earlier, ...packet.events]);
           const firstPrompt = packet.events.find((event) => event.kind === "user");
           if (firstPrompt) {
             setHistory((entries) => {
-              const updated = entries.map((entry) => entry.id === session && entry.title === untitled
+              const updated = entries.map((entry) => entry.id === session && !entry.renamed && entry.title === untitled
                 ? { ...entry, title: firstPrompt.text } : entry);
               localStorage.setItem(historyKey, JSON.stringify(updated));
               return updated;
@@ -303,6 +313,37 @@ export default function Chat() {
     setShowHistory(false);
   }
 
+  function manage(entry:Conversation) {
+    setEditing(entry);
+    setTitle(entry.title.slice(0,80));
+    setDeleting(false);
+    setManageError("");
+    dialog.current?.showModal();
+  }
+
+  async function updateConversation(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editing || saving || (!deleting && !title.trim())) return;
+    const id = editing.id;
+    setSaving(true);
+    setManageError("");
+    try {
+      await request("/api/conversations/"+id, deleting
+        ? {method:"DELETE"}
+        : {method:"PATCH",body:JSON.stringify({title:title.trim()})});
+      const updated = deleting ? history.filter(e=>e.id!==id)
+        : history.map(e=>e.id===id ? {...e,title:title.trim(),renamed:true} : e);
+      localStorage.setItem(historyKey, JSON.stringify(updated));
+      setHistory(updated);
+      if (deleting && currentSession.current===id) select(undefined,mode);
+      dialog.current?.close();
+    } catch (err) {
+      setManageError(err instanceof Error ? err.message : "操作失败，请重试。");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function send(value: string) {
     const text = value.trim();
     if (!text || busy || submitLock.current) return;
@@ -359,12 +400,37 @@ export default function Chat() {
         </nav>
         {history.length > 0 && <nav className="history" aria-label="最近对话">
           <h2>最近对话</h2>
-          {history.map((entry) => <button key={entry.id} title={entry.title} className={entry.id === session ? "selected" : ""}
+          {history.map((entry) => <div className="history-row" key={entry.id}>
+            <button title={entry.title} className={entry.id === session ? "selected" : ""}
             aria-current={entry.id === session ? "page" : undefined} disabled={sending} onClick={() => select(entry.id, entry.mode ?? "replay")}>
             <span className="chat-icon" aria-hidden="true" /><span>{entry.title}</span>
-          </button>)}
+            </button>
+            <button className="manage-chat" title="重命名或删除" aria-label={"管理对话 "+entry.title}
+              disabled={sending} onClick={()=>manage(entry)}>···</button>
+          </div>)}
         </nav>}
       </aside>
+      <dialog className="chat-dialog" ref={dialog} aria-labelledby="manage-title"
+        onCancel={e=>{if(saving)e.preventDefault();}}>
+        <form onSubmit={updateConversation}>
+          <h2 id="manage-title">{deleting?"删除此对话？":"管理对话"}</h2>
+          {deleting ? <>
+            <strong>{editing?.title}</strong>
+            <p>本地消息、研判与交班记录将一并删除，无法撤销。远端推理文件保留。</p>
+          </> : <label>对话名称
+            <input autoFocus value={title} onFocus={e=>e.target.select()} onChange={e=>setTitle(e.target.value)}
+              maxLength={80} required disabled={saving}/>
+          </label>}
+          {manageError && <p role="alert">{manageError}</p>}
+          <div>
+            {!deleting && <button className="remove" type="button" disabled={saving}
+              onClick={()=>{setDeleting(true);setManageError("");}}>删除对话</button>}
+            <button type="button" disabled={saving} onClick={()=>dialog.current?.close()}>取消</button>
+            <button type="submit" disabled={saving || (!deleting && !title.trim())}
+              className={deleting?"danger":"save"}>{saving?"处理中…":deleting?"确认删除":"保存名称"}</button>
+          </div>
+        </form>
+      </dialog>
       <main className="main">
         <header className="toolbar">
           <div className="toolbar-title">
