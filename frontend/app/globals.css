@@ -321,18 +321,16 @@ button:focus-visible, summary:focus-visible, textarea:focus-visible { outline: 2
   font-size:14px; border:1px solid var(--line); border-radius:18px; padding:20px;
   background:linear-gradient(#f3f8ff,white 140px); overflow-wrap:anywhere;
 }
-.duty header,.duty-label,.duty-scale,.duty-actions {display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap}
+.duty header,.duty-label,.duty-actions {display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap}
 .duty h3 {font-size:20px; margin:4px 0; letter-spacing:-.025em}
 .duty small {color:var(--muted); font-size:12px}
 .duty header b {background:#dfeafe;color:#2353b5; border-radius:24px;padding:6px 11px; font-size:12px}
-.duty-layout {display:grid; grid-template-columns: minmax(155px,38%) 1fr; gap:20px; margin:18px 0}
+.duty-layout {display:grid; grid-template-columns: minmax(0,1.6fr) minmax(260px,1fr); align-items:start; gap:20px; margin:18px 0}
 .duty-map {display:grid; position:relative; grid-template-columns:repeat(3,1fr); aspect-ratio:1; border-radius:12px; overflow:hidden; background:#112640}
 .duty-map canvas {position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
 .duty-map button {position:relative; background:none; border:1px solid #ffffff36; color:white; display:flex; padding:3px}
 .duty-map button[aria-pressed=true] {box-shadow:inset 0 0 0 2px white}
 .duty-map span {align-self:flex-start;font-size:11px;background:#081933ad;padding:1px 4px;border-radius:4px}
-.duty-scale {font-size:11px; margin-top:6px}
-.duty-scale i {flex:1;height:6px;border-radius:4px}
 .duty-list {min-width:0}
 .duty-label button,.duty-actions button,.duty-actions select {background:#edf4ff; border:0; padding:6px 10px; color:#204d9f; font-size:13px; border-radius:7px}
 .duty-actions button:disabled {background:#204d9f;color:white}
@@ -342,7 +340,7 @@ button:focus-visible, summary:focus-visible, textarea:focus-visible { outline: 2
 .duty-row small {display:block}
 .duty-row span:last-child {text-align:right}
 .duty-row[aria-pressed=true] {background:#f0f6ff;border-color:#b3cdfa;border-radius:9px}
-.duty-bars {display:flex; height:72px; position:relative; gap:3px; margin:16px 0 30px}
+.duty-bars {display:flex; height:68px; position:relative; gap:4px; margin:28px 0 30px}
 .duty-bars button {position:relative;flex:1; border:0; background:#f5f8fd; padding:0; color:var(--muted); font-size:11px}
 .duty-bars button[aria-pressed=true] {outline:2px solid #193b76;outline-offset:1px}
 .duty-bars i {position:absolute;inset:auto 8% 0;border-radius:3px 3px 0 0}
@@ -359,6 +357,92 @@ button:focus-visible, summary:focus-visible, textarea:focus-visible { outline: 2
 @media(max-width:720px) {
   .duty {padding:12px}
   .duty-layout {grid-template-columns:1fr;gap:12px}
-  .duty-map {max-width:300px;margin:auto}
+  .duty-map {margin:auto;width:100%}
   .duty-bars button {font-size:10px}
+}
+.duty-home,.turns.duty-turns {--content:1080px}
+.duty-home {margin-top:clamp(18px,5vh,64px)}
+.duty-home p {max-width:46ch}
+.home-intro {position:relative;overflow:hidden;padding:34px 40px;border-radius:18px;color:white;background:linear-gradient(112deg,#0b233f 32%,#103e61 85%,#195670)}
+.home-intro small {color:#79ddd5;letter-spacing:2px}
+.home-intro h1 {color:white;font-size:clamp(26px,3vw,42px);margin:14px 0 12px}
+.home-intro p {color:#c2d8e8;margin:0;max-width:58%;line-height:1.8}
+.home-intro .radar-figure {background:repeating-radial-gradient(circle,transparent 0 23px,#89dce854 24px 25px);box-shadow:0 0 0 20px #94f5eb0f,0 0 0 48px #94f5eb07}
+.home-intro .radar-sweep {background:conic-gradient(from 40deg,#67f2cf88,transparent 90deg)}
+.home-intro .echo {background:#7df6d9}
+.home-options,.duty-home section>div {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.home-options {margin:28px 0 12px;font-size:13px;color:var(--muted)}
+.home-options strong {margin-right:auto;font-size:17px;color:var(--ink)}
+.duty-home select {border:1px solid #d6e0ef;border-radius:8px;padding:8px 10px;background:white;color:var(--ink);font:inherit;font-size:13px}
+.duty-home section {border:1px solid var(--line);border-radius:14px;padding:22px;background:white;box-shadow:0 3px 15px #15365c06}
+.duty-home section small {color:#235dc1;font-weight:600}
+.duty-home section+section small {color:#097462}
+.duty-home h2 {font-size:24px;letter-spacing:-.5px;margin:10px 0}
+.duty-home section p {font-size:13px;margin:2px 0}
+.duty-home section>div {justify-content:space-between;border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+.duty-home .scenario {padding:9px 16px;border:none;color:white;background:#235ccb;border-radius:8px;font-size:13px}
+.duty-home section+section .scenario {background:#0c756c}
+.duty-home .scenario:hover:not(:disabled) {background:#123257}
+.duty-home footer {font-size:12px;color:var(--muted);margin-top:18px}
+.duty {container-type:inline-size;font-variant-numeric:tabular-nums;border-radius:14px;box-shadow:0 6px 24px #203d6209}
+.duty h3 {font-size:23px}
+.duty .finding {padding:10px 14px;background:#e5f5f1;border-left:3px solid #0d8977;line-height:1.75;color:#185950;margin-top:10px}
+.duty-layout:has(.large) {grid-template-columns:1fr}
+.radar-view {background:#0a1b30;color:#edf6ff;border-radius:13px;padding:14px;min-width:0}
+.radar-tools,.radar-caption,.radar-ticks {display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap}
+.radar-tools {font-size:13px}
+.radar-tools button {color:#c0d5e9;border:1px solid #37506b;background:none;border-radius:6px;margin-left:4px;padding:4px 7px;font-size:12px}
+.radar-tools button[aria-pressed=true] {color:#96eee0;background:#144447;border-color:#31827a}
+.radar-tools button:disabled {opacity:.5}
+.radar-layers {display:flex;gap:10px;justify-content:center}
+.radar-layer {flex:1;min-width:0;max-width:420px}
+.large .radar-layer {max-width:660px}
+.radar-caption {font-size:11px;color:#b5cbe0;margin:10px 0 5px}
+.duty-map {border-radius:6px;background:#0a1b30;outline:1px solid #314660}
+.duty-map button {border:0;box-shadow:inset 0 0 0 .5px #9ebeda50;min-width:0;min-height:0}
+.duty-map button:hover {background:#ffffff14}
+.duty-map button[aria-pressed=true] span {background:#ecfafb;color:#0c283f;font-weight:700}
+.duty-map.plain-map button {box-shadow:none}
+.plain-map span {visibility:hidden}
+.duty-map strong {position:absolute;top:50%;left:25%}
+.radar-key {display:flex;overflow:hidden;border-radius:3px;margin-top:14px}
+.radar-key i {height:8px;flex:1}
+.radar-ticks,.radar-footer {color:#adc6dc;font-size:11px;margin-top:4px}
+.radar-footer {text-align:center}
+.duty-row {padding:12px 8px}
+.duty-row span:last-child {font-weight:650}
+.duty-row small {font-weight:400}
+.zone-metrics {display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:13px 0}
+.zone-metrics>* {padding:10px 12px;background:#f3f7fb;border:none;text-align:left;border-radius:10px}
+.zone-metrics strong {display:block;font-size:20px}
+.zone-metrics button:enabled strong {color:var(--blue)}
+.zone-ask {display:flex;gap:6px;flex-wrap:wrap}
+.zone-ask button {font-size:12px;padding:6px 9px;color:#126861;border:1px solid #c4e3df;border-radius:6px;background:#f3fcfa}
+.zone-ask button:hover {background:#d6f5ed}
+.duty-bars em {position:absolute;z-index:1; text-shadow:0 0 2px white, 0 0 3px white;left:0;right:0;font-style:normal;font-size:11px;line-height:18px}
+.duty-bars i {background-image:linear-gradient(180deg,#ffffff12,transparent)}
+.duty-copy {line-height:1.9}
+.duty-copy strong {color:#126861}
+@container(max-width:740px) {
+ .duty-layout {grid-template-columns:minmax(0,1fr)}
+ .duty-bars:has(button:nth-child(9)) em {display:none}
+}
+@container(max-width:440px) {
+ .radar-layers {flex-direction:column}
+ .radar-layer {width:100%;flex:auto}
+ .duty-bars em {display:none}
+ .duty h3 {font-size:19px}
+ .radar-tools div {margin:6px 0}
+}
+@media(max-width:900px) {
+ .home-intro {padding:22px}
+ .home-intro .radar-figure {right:-32px}
+ .duty-home section {padding:14px}
+}
+@media(max-width:680px) {
+ .home-intro .radar-figure {display:none}
+ .home-intro p {max-width:none}
+ .home-options strong {width:100%}
+ .home-options {margin-top:14px}
+ .duty-turns .assistant:has(.duty) .assistant-avatar {display:none}
 }

@@ -29,8 +29,8 @@ type Conversation = { id: string; title: string; mode?: Mode };
 type Turn = { id: string; question?: ChatEvent; steps: ChatEvent[]; answer?: ChatEvent };
 
 const scenarios = [
-  { name: "跟踪相对高回波", model: "RadarCIKM · MS_DIMNet · dBZ 单变量输入", frames: "5 帧观测 → 10 帧外推 · 每帧 6 分钟", prompt: "用 CIKM-001 开始值班，未来半小时优先复核两个区域。" },
-  { name: "识别强回波时段", model: "NJU-CPOL · Work2 · dBZ、KDP、ZDR 三变量输入", frames: "10 帧观测 → 10 帧外推 · 每帧 6 分钟", prompt: "用 NJU-216-000 开始值班，未来半小时优先复核两个区域。" },
+  { name: "MS_DIMNet", model: "RadarCIKM · 单变量相对高回波跟踪", frames: "5 帧观测 → 10 帧外推 · 每帧 6 分钟" },
+  { name: "SARPolNet", model: "NJU-CPOL · 双偏振强回波监测", frames: "10 帧观测 → 10 帧外推 · 每帧 6 分钟" },
 ];
 const weatherScenarios = [
   { name: "比较出发时间", model: "现在走还是等半小时", frames: "按同样的出行时长比较", prompt: "南京，户外活动 20 分钟，现在出发还是等 30 分钟？" },
@@ -80,12 +80,38 @@ function RadarMark({ className = "" }: { className?: string }) {
 }
 
 function Welcome({ onSend, disabled, mode }: { onSend: (text: string) => void; disabled: boolean; mode: Mode }) {
+  const [cases,setCases] = useState(["CIKM-001","NJU-216-000"]);
+  const [minutes,setMinutes] = useState(30);
+  const [limit,setLimit] = useState(2);
+  if (mode==="replay") return <div className="welcome duty-home">
+    <div className="home-intro">
+      <small>交通防汛　 /　历史雷达演练</small>
+      <h1>短临降水研判工作台</h1>
+      <p>选择一次降水过程，确定优先复核区域。新观测到达后，再检查上一轮判断。</p>
+      <div className="radar-figure" aria-hidden="true"><span className="radar-orbit"/><span className="radar-sweep"/><i className="echo echo-one"/><i className="echo echo-two"/></div>
+    </div>
+    <div className="home-options"><strong>布置值班任务</strong>
+      <label>预报时段 <select value={minutes} onChange={e=>setMinutes(+e.target.value)}>{[18,30,60].map(x=><option key={x} value={x}>{x} 分钟</option>)}</select></label>
+      <label>复核名额 <select value={limit} onChange={e=>setLimit(+e.target.value)}>{Array.from({length:9},(_,i)=><option key={i} value={i+1}>{i+1} 个</option>)}</select></label>
+    </div>
+    <div className="scenarios">{scenarios.map((scene,i)=><section key={scene.name}>
+      <small>{scene.model}</small>
+      <h2>{scene.name}</h2>
+      <p>{i?"dBZ、KDP、ZDR → dBZ":"单通道反射率 → 归一化回波"}</p>
+      <p>{scene.frames}</p>
+      <div><select aria-label={scene.name+" 个例"} value={cases[i]} onChange={e=>setCases(cases.map((c,j)=>i===j?e.target.value:c))}>
+        {(i?["NJU-216-000","NJU-217-000","NJU-218-000"]:["CIKM-001","CIKM-002","CIKM-003"]).map(c=><option key={c}>{c}</option>)}
+      </select>
+      <button className="scenario" disabled={disabled} onClick={()=>onSend("用 "+cases[i]+" 开始值班，未来 "+minutes+" 分钟优先复核 "+limit+" 个区域。")}>开始演练　→</button></div>
+    </section>)}</div>
+    <footer>模拟责任区采用 3 × 3 雷达网格，研判结果仅供历史复核。</footer>
+  </div>;
   return (
     <div className="welcome">
       <div className="welcome-main">
         <div className="welcome-copy">
-          <h1>{mode === "live" ? "天气与出行" : "交通防汛值班工作台"}</h1>
-          <p>{mode === "live" ? "查逐小时天气，或比较未来一小时的出发窗口。" : "选择一组历史观测，查看未来半小时的优先复核区域。推进一帧，核对上一轮预报。"}</p>
+          <h1>天气与出行</h1>
+          <p>查逐小时天气，或比较未来一小时的出发窗口。</p>
         </div>
         <div className="radar-figure" aria-hidden="true">
           <span className="radar-orbit" /><span className="radar-sweep" />
@@ -93,7 +119,7 @@ function Welcome({ onSend, disabled, mode }: { onSend: (text: string) => void; d
         </div>
       </div>
       <div className="scenarios">
-        {(mode === "live" ? weatherScenarios : scenarios).map((scene, index) => (
+        {weatherScenarios.map((scene, index) => (
           <button className="scenario" key={scene.name} disabled={disabled} onClick={() => onSend(scene.prompt)}>
             <span className={`scenario-icon scenario-icon-${index}`} aria-hidden="true"><i /></span>
             <span className="scenario-copy">
@@ -328,7 +354,7 @@ export default function Chat() {
           <span aria-hidden="true">＋</span> 新建对话
         </button>
         <nav className="mode-switch" aria-label="对话模式">
-          <button type="button" aria-pressed={mode === "replay"} disabled={sending} onClick={() => mode !== "replay" && select(undefined, "replay")}>雷达研判</button>
+          <button type="button" aria-pressed={mode === "replay"} disabled={sending} onClick={() => mode !== "replay" && select(undefined, "replay")}>防汛值班</button>
           <button type="button" aria-pressed={mode === "live"} disabled={sending} onClick={() => mode !== "live" && select(undefined, "live")}>公共天气</button>
         </nav>
         {history.length > 0 && <nav className="history" aria-label="最近对话">
@@ -355,7 +381,7 @@ export default function Chat() {
           followScroll.current = node.scrollHeight - node.scrollTop - node.clientHeight < 90;
         }}>
           {!turns.length && !pending && <Welcome mode={mode} disabled={busy} onSend={(text) => void send(text)} />}
-          <div className="turns" role="log" aria-live="polite" aria-label="对话记录">
+          <div className={events.some(e=>e.duty)?"turns duty-turns":"turns"} role="log" aria-live="polite" aria-label="对话记录">
             {turns.map((turn) => <article className="turn" key={turn.id}>
               {turn.question && <div className="user-message">{turn.question.text}</div>}
               <div className="assistant">

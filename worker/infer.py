@@ -65,7 +65,7 @@ def forecast_cikm(case, model, cutoff, torch, np, paths):
     return predict_msdimnet(predictor, inputs, torch), raw[-1], np.ones((101, 101), dtype=bool), threshold
 
 
-def forecast_work2(case, model, cutoff, threshold_dbz, torch, np, paths):
+def forecast_sarpolnet(case, model, cutoff, threshold_dbz, torch, np, paths):
     sys.path.insert(0, str(paths["code"]))
     from evaluation.evaluate_simvp import configure_fp32
     from training.dataset import NJUCPOLTaskDataset
@@ -80,27 +80,27 @@ def forecast_work2(case, model, cutoff, threshold_dbz, torch, np, paths):
         event_id = dataset.event_names.index(case["source"])
         is_test_window = np.any((dataset.event_indices == event_id) & (dataset.start_indices == start))
         if not is_test_window or dataset.input_len != model["history"]:
-            raise ValueError("Work2 滑窗与冻结测试集不匹配")
+            raise ValueError("SARPolNet 滑窗与冻结测试集不匹配")
         group = dataset._ensure_open()["events"][case["source"]]
         raw = group["frames"][start:end, dataset.input_indices]
         mask = group["finite_mask"][start:end, dataset.input_indices].astype(bool)
         if raw.shape != (model["history"], 3, 256, 256) or not mask.any(axis=(2, 3)).all():
-            raise ValueError("Work2 观测不完整，至少一帧缺少必需变量")
+            raise ValueError("SARPolNet 观测不完整，至少一帧缺少必需变量")
         inputs = (raw - dataset.input_mean) / dataset.input_std
         inputs = np.where(mask, inputs, 0).astype(np.float32)
-        progress("loading Work2 weights")
+        progress("loading SARPolNet weights")
         checkpoint = torch.load(paths["weights"], map_location="cpu", weights_only=False)
         config = checkpoint["config"]
         if (
             checkpoint["checkpoint_role"] != "best" or checkpoint["epoch"] + 1 != 25
             or config["task"] != {"input_channels": model["channels"], "target_channels": ["dBZ"]}
         ):
-            raise ValueError("Work2 权重或通道与冻结清单不匹配")
+            raise ValueError("SARPolNet 权重或通道与冻结清单不匹配")
         predictor = model_from_config(config).cuda().float().eval()
         predictor.load_state_dict(checkpoint["model"], strict=True)
         batch = torch.from_numpy(inputs[None]).cuda()
         forecast = getattr(train_simvp, "forecast", None)
-        progress("forecasting Work2")
+        progress("forecasting SARPolNet")
         with torch.inference_mode(), torch.autocast("cuda", enabled=False):
             output = predictor(batch) if forecast is None else forecast(predictor, batch, torch.from_numpy(mask[None]))
             predicted = dataset.inverse_transform_targets(output)[0, :, 0].cpu().numpy()
@@ -133,7 +133,7 @@ def main():
     if args.model == "forecast_cikm_dbz":
         result = forecast_cikm(case, model, args.cutoff, torch, np, paths)
     else:
-        result = forecast_work2(case, model, args.cutoff, args.threshold, torch, np, paths)
+        result = forecast_sarpolnet(case, model, args.cutoff, args.threshold, torch, np, paths)
     predicted, observed, mask, threshold = result
     if predicted.shape != (model["horizon"], *observed.shape):
         raise ValueError("预测张量形状与模型契约不符")

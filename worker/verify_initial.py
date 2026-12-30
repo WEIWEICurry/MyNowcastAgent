@@ -25,7 +25,7 @@ def cikm_reference(torch):
     return predict_msdimnet(predictor, inputs, torch)
 
 
-def work2_reference(torch):
+def sarpolnet_reference(torch):
     paths = model_paths("forecast_njucpol_dualpol")
     sys.path.insert(0, str(paths["code"]))
     from evaluation.evaluate_simvp import configure_fp32
@@ -39,7 +39,7 @@ def work2_reference(torch):
     try:
         items = [dataset[i] for i in range(4)]
         if items[0]["event_name"] != "data_dir_216" or items[0]["start_index"] != 0:
-            raise ValueError("unexpected first Work2 case")
+            raise ValueError("unexpected first SARPolNet case")
         predictor = model_from_config(config).cuda().float().eval()
         predictor.load_state_dict(checkpoint["model"], strict=True)
         inputs = torch.stack([item["inputs"] for item in items]).cuda()
@@ -51,13 +51,13 @@ def work2_reference(torch):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("model", choices=("cikm", "work2"))
+    parser.add_argument("model", choices=("cikm", "sarpolnet", "work2"))
     parser.add_argument("artifact", type=Path)
     args = parser.parse_args()
     import numpy as np
     import torch
 
-    expected = cikm_reference(torch) if args.model == "cikm" else work2_reference(torch)
+    expected = cikm_reference(torch) if args.model == "cikm" else sarpolnet_reference(torch)
     with np.load(args.artifact, allow_pickle=False) as archive:
         actual = archive["prediction"]
     atol = 1e-6 if args.model == "cikm" else 1e-4

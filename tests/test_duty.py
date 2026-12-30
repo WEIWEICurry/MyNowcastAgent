@@ -1,4 +1,6 @@
+import base64
 import json
+import zlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -9,9 +11,10 @@ from uuid import uuid4
 from langgraph.checkpoint.sqlite import SqliteSaver
 import numpy as np
 
-from backend.agent import Agent
+from backend.agent import Agent, display_names
+from backend.assessment import ForecastResult
 from backend.duty import compare, rank, request, respond, spans
-from backend.llm import Analyst
+from backend.llm import Analyst, local_intent
 from backend.settings import Settings
 from backend.store import Store
 from worker.evidence import build_evidence
@@ -127,3 +130,53 @@ class DutyTests(unittest.TestCase):
         self.assertFalse(out["llm"])
         self.assertEqual(llm.select.call_count,2)
         json.dumps(out, allow_nan=False)
+
+    def test_sarpolnet_compatibility(self):
+        key = "forecast_njucpol_dualpol"
+        for label in ("SARPolNet", "sar pol net", "Work2"):
+            self.assertEqual(local_intent("用"+label+"起报").model, key)
+        old = result(key,"NJU-216-000",10)
+        old["version"] = "Work2 B_best epoch25"
+        self.assertEqual(ForecastResult.model_validate(old).version, "SARPolNet B_best epoch25")
+        event = {"kind":"assistant", "text":"使用Work2预报", "duty":{"version":old["version"],
+                 "draft":"Work2 人工记录：Work2 备注"}}
+        display_names(event)
+        self.assertEqual(event["text"], "使用SARPolNet预报")
+        self.assertEqual(event["duty"]["draft"], "SARPolNet 人工记录：Work2 备注")
+        self.assertNotIn("CIKM",self.ask("用 SARPolNet 开始值班")["text"])
+        self.assertNotIn("duty",self.ask("用 CIKM-001") )
+        self.transport.submit.assert_not_called()
+
+    def test_analytical_followups(self):
+        self.ask("CIKM-001 值班，前 30 分钟看 2 个区域")
+        self.ask("推进一帧")
+        compare = self.ask("比较 A1 和 B2 应该先看哪里？")
+        self.assertIn("A1 → B2",compare["text"])
+        self.assertIn("更早",compare["text"])
+        peak = self.ask("B2 最大覆盖率是什么时候？")["duty"]
+        self.assertEqual((peak["lead"],peak["focus"]),(2,"B2"))
+        strongest = self.ask("它的回波最强在什么时候？")["duty"]
+        self.assertEqual(strongest["analysis"], "intensity")
+        self.assertEqual(strongest["focus"],"B2")
+        self.assertEqual(self.ask("上轮误差最大的是哪里")["duty"]["lead"],0)
+        updated = self.ask("预报修订最大的是哪里")["duty"]
+        self.assertGreater(updated["lead"],0)
+        self.assertEqual(len(updated["priorImages"]),6)
+        hour = self.ask("复核清单改为前60分钟")["duty"]
+        self.assertEqual(len(hour["priorImages"]),10)
+        self.assertEqual(len(hour["images"]),11)
+        self.assertEqual(self.transport.submit.call_count,2)
+
+    def test_native_radar_preview(self):
+        for side,scale in ((101,1),(256,80)):
+            fields = np.zeros((2,side,side))
+            mask = np.ones_like(fields[0],bool)
+            mask[0,0] = False
+            fields[1, -1,-1] = scale
+            data = build_evidence(fields[1:],fields[0],mask,10,scale/2)
+            frame = data["grid"][1]
+            codec,size,encoded = frame["preview"].split(":")
+            self.assertEqual((codec,size),("z",str(side)))
+            raw = zlib.decompress(base64.b64decode(encoded))
+            self.assertEqual((len(raw),raw[0],raw[-1]),(side*side,0,255))
+            self.assertEqual(frame["zones"]["C3"]["peak"],scale)

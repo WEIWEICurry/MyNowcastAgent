@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import logging
+import re
 from typing import TypedDict
 
 from langchain_core.tools import StructuredTool
@@ -75,6 +76,24 @@ def route_reason(model):
     return f'该个例是 {model["domain"]} 数据，提供 {model["history"]} 帧 {variables}，可外推 {model["horizon"]} 帧{model["unit"]}。'
 
 
+def display_names(event):
+    """Normalize generated fields without rewriting the stored user text or operator notes."""
+    if event["kind"] == "user":
+        return
+    def rename(text):
+        return re.sub(r"(?<![A-Za-z0-9])Work2(?![A-Za-z0-9])", "SARPolNet", text)
+    for obj in (event, event.get("forecast") or {}, event.get("duty") or {}):
+        for key in ("version", "scope", "label"):
+            if obj.get(key):
+                obj[key] = rename(obj[key])
+        if obj.get("model_input"):
+            obj["model_input"]["label"] = rename(obj["model_input"]["label"])
+        for key in ("text", "draft", "handover"):
+            if obj.get(key):
+                generated, sep, notes = obj[key].partition("人工记录：")
+                obj[key] = rename(generated) + sep + notes
+
+
 class Agent:
     def __init__(self, store, settings, analyst, transport, checkpointer, weather):
         self.store = store
@@ -87,13 +106,13 @@ class Agent:
         graph.add_node("parse_intent", self.parse_intent)
         graph.add_node("route", self.route)
         graph.add_node("call_cikm", self.run_skill("forecast_cikm_dbz"))
-        graph.add_node("call_work2", self.run_skill("forecast_njucpol_dualpol"))
+        graph.add_node("call_sarpolnet", self.run_skill("forecast_njucpol_dualpol"))
         graph.add_node("assessment", self.assessment)
         graph.add_conditional_edges(START, self.entry, {
-            "new": "parse_intent", "cikm": "call_cikm", "work2": "call_work2", "result": "assessment",
+            "new": "parse_intent", "cikm": "call_cikm", "sarpolnet": "call_sarpolnet", "result": "assessment",
         })
         graph.add_edge("parse_intent", "route")
-        for node in ("route", "call_cikm", "call_work2", "assessment"):
+        for node in ("route", "call_cikm", "call_sarpolnet", "assessment"):
             graph.add_edge(node, END)
         self.graph = graph.compile(checkpointer=checkpointer)
 
@@ -110,6 +129,8 @@ class Agent:
                     event["forecast"] = card
             except (KeyError, TypeError, ValueError):
                 log.warning("Historical forecast evidence unavailable for %s", event["turn_id"])
+        for event in events:
+            display_names(event)
         return events
 
     def legacy_forecast(self, conversation, event):
@@ -141,7 +162,7 @@ class Agent:
     @staticmethod
     def entry(state):
         if state["stage"] == "submit":
-            return "cikm" if state["turn"]["work"]["model"] == "forecast_cikm_dbz" else "work2"
+            return "cikm" if state["turn"]["work"]["model"] == "forecast_cikm_dbz" else "sarpolnet"
         return state["stage"]
 
     def parse_intent(self, state):
@@ -157,10 +178,13 @@ class Agent:
         task = duty.request(text, context)
         if not task and context.get("pending_duty") and radar.case_id:
             task = context["pending_duty"]
+            radar.model = radar.model or task.get("requested_model")
         if not task and context.get("duty") and radar.action == "help" and hasattr(self.analyst, "plan_duty"):
             task = self.analyst.plan_duty(text, context["duty"])
         if radar.action == "advance" and context.get("duty") and not task:
             task = duty.request("推进一帧", context)
+        if not task and radar.case_id and radar.model and radar.action == "begin":
+            return {"intent": radar.model_dump()}
         if task and not radar.live:
             return {"intent": radar.model_dump(), "task": task}
         intent = self.analyst.interpret(text, {
@@ -203,7 +227,7 @@ class Agent:
                 return {"outcome": {"reply": task["error"]}}
             if intent.ambiguous_case or (not intent.case_id and not active_case):
                 return {"outcome": {"reply": "请选择一个演练个例。" + case_list(model_id),
-                                    "context": {**context, "pending_duty": task}}}
+                                    "context": {**context, "pending_duty": {**task, "requested_model": model_id}}}}
             if intent.action != "advance":
                 if active_case and (not intent.case_id or intent.case_id == active_case) and (
                     not model_id or model_id == context.get("model")
@@ -211,7 +235,7 @@ class Agent:
                     return {"outcome": duty.respond(context, task, self.settings, self.analyst, text)}
                 if active_case and not intent.case_id and model_id and model_id != context["model"]:
                     return {"outcome": {"reply": f"当前个例不兼容。可选择 {case_list(model_id)}。",
-                                        "context": {**context, "pending_duty": task}}}
+                                        "context": {**context, "pending_duty": {**task, "requested_model": model_id}}}}
                 intent.case_id = intent.case_id or active_case
                 intent.action = "begin"
                 if intent.case_id != active_case and (task.get("mark") or task.get("confirm")):

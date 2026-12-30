@@ -17,14 +17,14 @@
       "description": "RadarCIKM 单变量回波与相对高回波监测，使用与训练流程一致的 HDF5 测试样本。"
     },
     "forecast_njucpol_dualpol": {
-      "label": "Work2 双偏振",
+      "label": "SARPolNet 双偏振",
       "domain": "NJU-CPOL",
       "channels": ["dBZ", "KDP", "ZDR"],
       "preprocessing": "njucpol_event_h5_train_statistics",
       "history": 10,
       "horizon": 10,
       "unit": "dBZ",
-      "version": "Work2 B_best epoch25",
+      "version": "SARPolNet B_best epoch25",
       "description": "NJU-CPOL 的配准双偏振观测，输出物理单位 dBZ，用于强回波覆盖与持续性研判。"
     }
   },
