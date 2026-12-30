@@ -6,7 +6,7 @@ from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field, ValidationError
 
-from worker.registry import CASES, MODELS, compatible, validate_window
+from worker.registry import ARCHIVED_CASES, ARCHIVED_MODELS, CASES, MODELS, REPORT_MODELS, compatible, validate_window
 
 from .assessment import REVIEWS, ForecastResult, assess, forecast_heading, forecast_presentation, reply_from_facts
 from .llm import Intent, local_intent
@@ -14,6 +14,7 @@ from .remote import RemoteUnavailable
 
 
 log = logging.getLogger(__name__)
+ARCHIVED_REPLAY = "KNMI 个例已归档，可查看历史预报。发起新的单变量回放请使用 MS_DIMNet 的 CIKM-001 等个例。"
 
 HELP = (
     "可以直接问“未来一小时可能有降雨吗”或“接下来强回波会增强吗”。"
@@ -83,14 +84,14 @@ class Agent:
         graph = StateGraph(TurnState)
         graph.add_node("parse_intent", self.parse_intent)
         graph.add_node("route", self.route)
-        graph.add_node("call_knmi", self.run_skill("forecast_knmi_dbz"))
+        graph.add_node("call_cikm", self.run_skill("forecast_cikm_dbz"))
         graph.add_node("call_work2", self.run_skill("forecast_njucpol_dualpol"))
         graph.add_node("assessment", self.assessment)
         graph.add_conditional_edges(START, self.entry, {
-            "new": "parse_intent", "knmi": "call_knmi", "work2": "call_work2", "result": "assessment",
+            "new": "parse_intent", "cikm": "call_cikm", "work2": "call_work2", "result": "assessment",
         })
         graph.add_edge("parse_intent", "route")
-        for node in ("route", "call_knmi", "call_work2", "assessment"):
+        for node in ("route", "call_cikm", "call_work2", "assessment"):
             graph.add_edge(node, END)
         self.graph = graph.compile(checkpointer=checkpointer)
 
@@ -138,7 +139,7 @@ class Agent:
     @staticmethod
     def entry(state):
         if state["stage"] == "submit":
-            return "knmi" if state["turn"]["work"]["model"] == "forecast_knmi_dbz" else "work2"
+            return "cikm" if state["turn"]["work"]["model"] == "forecast_cikm_dbz" else "work2"
         return state["stage"]
 
     def parse_intent(self, state):
@@ -194,7 +195,9 @@ class Agent:
         if question is not None:
             use_active = active_case and (model_id is None or model_id == context.get("model"))
             case_id = intent.case_id or (active_case if use_active else None)
-            if intent.ambiguous_case or case_id not in CASES:
+            if not intent.ambiguous_case and case_id in ARCHIVED_CASES and (case_id != active_case or not use_active):
+                return {"outcome": {"reply": ARCHIVED_REPLAY}}
+            if intent.ambiguous_case or (case_id not in CASES and case_id not in ARCHIVED_CASES):
                 reason = "这条消息提到了多个个例，请选其中一个。" if intent.ambiguous_case else (
                     f"个例 {case_id} 尚未登记，请改用以下个例。" if case_id else
                     "要用哪个历史个例来研判？可以直接回复个例号。"
@@ -254,6 +257,8 @@ class Agent:
         else:
             case_id = intent.case_id
             cutoff = None
+        if case_id in ARCHIVED_CASES:
+            return {"outcome": {"reply": ARCHIVED_REPLAY}}
         if case_id not in CASES:
             return {"outcome": {"reply": f"请指定一个历史个例。当前可选 {case_list(model_id)}。"}}
 
@@ -297,7 +302,7 @@ class Agent:
         for key in ("model", "case_id", "cutoff"):
             if getattr(result, key) != work[key]:
                 raise ValueError(f"unexpected result identity: {key}")
-        model = MODELS[result.model]
+        model = REPORT_MODELS[result.model]
         if (result.horizon, result.version, result.unit) != (model["horizon"], model["version"], model["unit"]):
             raise ValueError("unexpected model version or output contract")
         if result.unit == "dBZ" and result.threshold != work["threshold_dbz"]:
@@ -353,6 +358,9 @@ class Agent:
             return
 
         if phase == "submit":
+            if work["model"] in ARCHIVED_MODELS:
+                self.store.finish(turn, ARCHIVED_REPLAY, failed=True)
+                return
             response = self._invoke(turn, "submit")
         else:
             response = self.transport.status(turn["id"])

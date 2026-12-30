@@ -14,7 +14,7 @@ from backend.llm import Analyst, local_intent
 from backend.main import create_app
 from backend.remote import RemoteUnavailable
 from backend.settings import Settings
-from worker.registry import CASES, MODELS, compatible
+from worker.registry import CASES, MODELS, REPORT_MODELS, compatible
 
 
 def settings(path, key="", model="", base=None):
@@ -22,7 +22,7 @@ def settings(path, key="", model="", base=None):
 
 
 def make_result(model_id, case_id, cutoff, coverage=0.02):
-    model = MODELS[model_id]
+    model = REPORT_MODELS[model_id]
     evidence = {"valid_pixels": 10000, "peak": 46.0, "coverage": coverage, "region": "网格右上"}
     return {
         "model": model_id, "case_id": case_id, "cutoff": cutoff, "horizon": model["horizon"],
@@ -60,12 +60,12 @@ class TestTransport:
 
 class ReplayTests(unittest.TestCase):
     def test_model_compatibility(self):
-        self.assertTrue(compatible(CASES["KNMI-001"], MODELS["forecast_knmi_dbz"]))
-        self.assertFalse(compatible(CASES["NJU-216-000"], MODELS["forecast_knmi_dbz"]))
+        self.assertTrue(compatible(CASES["CIKM-001"], MODELS["forecast_cikm_dbz"]))
+        self.assertFalse(compatible(CASES["NJU-216-000"], MODELS["forecast_cikm_dbz"]))
         broken = {**CASES["NJU-216-000"], "channels": ["dBZ", "ZDR"]}
         self.assertFalse(compatible(broken, MODELS["forecast_njucpol_dualpol"]))
         self.assertEqual(local_intent("用三变量外推 216 号事件").case_id, "NJU-216-000")
-        self.assertIsNone(local_intent("回放 KNMI-001 或 KNMI-002").case_id)
+        self.assertIsNone(local_intent("回放 CIKM-001 或 CIKM-002").case_id)
 
     def test_natural_forecast_questions(self):
         for text, topic, minutes in (
@@ -84,12 +84,12 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(local_intent("我这里未来一小时有雨吗").live)
         self.assertEqual(local_intent("就用 216 号").case_id, "NJU-216-000")
         self.assertEqual(local_intent("用单变量那个").action, "begin")
-        self.assertEqual(local_intent("KNMI-0010未来会下雨吗").case_id, "KNMI-0010")
+        self.assertEqual(local_intent("CIKM-0010未来会下雨吗").case_id, "CIKM-0010")
         self.assertEqual(local_intent("两种模型适用场景有什么区别").action, "help")
 
     def test_dataset_intervals_and_forecast_horizon(self):
         for model, case, cutoff, interval, frames in (
-            ("forecast_knmi_dbz", "KNMI-001", 6, 5, 12),
+            ("forecast_cikm_dbz", "CIKM-001", 5, 6, 10),
             ("forecast_njucpol_dualpol", "NJU-216-000", 10, 6, 10),
         ):
             with self.subTest(case=case):
@@ -185,36 +185,36 @@ class ReplayTests(unittest.TestCase):
             config = settings(directory)
             with TestClient(create_app(config, remote)) as client:
                 conversation = client.post("/api/conversations").json()["conversation_id"]
-                wrong = self.turn(client, conversation, "用三变量回放 KNMI-001")
+                wrong = self.turn(client, conversation, "用三变量回放 CIKM-001")
                 self.assertIn("不满足", self.wait_reply(client, conversation, wrong)["text"])
-                first = self.turn(client, conversation, "开始回放 KNMI-001")
-                self.turn(client, conversation, "开始回放 KNMI-001", first)
+                first = self.turn(client, conversation, "开始回放 CIKM-001")
+                self.turn(client, conversation, "开始回放 CIKM-001", first)
                 reply = self.wait_reply(client, conversation, first)
-                self.assertEqual(reply["cutoff"], 6)
-                self.assertEqual(reply["model"], "forecast_knmi_dbz")
+                self.assertEqual(reply["cutoff"], 5)
+                self.assertEqual(reply["model"], "forecast_cikm_dbz")
                 self.assertEqual(list(remote.submissions), [first])
                 self.assertEqual(reply["risk_status"], "首次触发")
                 report = reply["forecast"]
-                self.assertEqual(len(report["frames"]), 12)
-                self.assertEqual(report["frame_interval_minutes"], 5)
+                self.assertEqual(len(report["frames"]), 10)
+                self.assertEqual(report["frame_interval_minutes"], 6)
                 self.assertEqual(report["model_input"], {
-                    "label": "DiffCast–SimVP 单变量", "domain": "KNMI", "channels": ["dBZ"], "history": 6,
+                    "label": "MS_DIMNet 单变量", "domain": "RadarCIKM", "channels": ["dBZ"], "history": 5,
                 })
-                self.assertEqual(report["risk_window"], {"start": 1, "end": 12, "region": "网格右上"})
+                self.assertEqual(report["risk_window"], {"start": 1, "end": 10, "region": "网格右上"})
                 self.assertFalse(report["reused"])
 
             with TestClient(create_app(config, remote)) as client:
                 advanced = self.turn(client, conversation, "推进一帧")
                 reply = self.wait_reply(client, conversation, advanced)
-                self.assertEqual(reply["cutoff"], 7)
+                self.assertEqual(reply["cutoff"], 6)
                 self.assertEqual(reply["risk_status"], "持续关注")
-                self.assertIn("11 个目标帧", reply["text"])
-                self.assertIn("11 个目标帧", reply["forecast"]["comparison"])
+                self.assertIn("9 个目标帧", reply["text"])
+                self.assertIn("9 个目标帧", reply["forecast"]["comparison"])
                 question = self.turn(client, conversation, "第 5 帧的风险")
                 followup = self.wait_reply(client, conversation, question)
-                self.assertIn("目标第 12 帧", followup["text"])
+                self.assertIn("目标第 11 帧", followup["text"])
                 self.assertEqual(followup["forecast"]["focus_lead"], 5)
-                self.assertIn("起报后 25 分钟", followup["text"])
+                self.assertIn("起报后 30 分钟", followup["text"])
                 self.assertTrue(followup["forecast"]["reused"])
                 with client.app.state.store.connect() as db:
                     for turn_id in (first, question):
@@ -224,11 +224,11 @@ class ReplayTests(unittest.TestCase):
                         )
                 history = client.get(f"/api/conversations/{conversation}/events").json()["events"]
                 old_replies = {event["turn_id"]: event for event in history if event["kind"] == "assistant"}
-                self.assertEqual(old_replies[first]["forecast"]["cutoff"], 6)
-                self.assertEqual(old_replies[first]["forecast"]["frame_interval_minutes"], 5)
+                self.assertEqual(old_replies[first]["forecast"]["cutoff"], 5)
+                self.assertEqual(old_replies[first]["forecast"]["frame_interval_minutes"], 6)
                 self.assertEqual(old_replies[first]["forecast"]["model_input"], report["model_input"])
                 self.assertFalse(old_replies[first]["forecast"]["reused"])
-                self.assertEqual(old_replies[question]["forecast"]["cutoff"], 7)
+                self.assertEqual(old_replies[question]["forecast"]["cutoff"], 6)
                 self.assertEqual(old_replies[question]["forecast"]["focus_lead"], 5)
                 self.assertEqual(old_replies[question]["text"], followup["text"])
                 self.assertEqual(list(remote.submissions), [first, advanced])
@@ -238,14 +238,14 @@ class ReplayTests(unittest.TestCase):
                         " WHERE turn = ? AND kind = 'assistant'", (first,),
                     ).fetchone()[0]
                     self.assertIsNone(stored)
-                observed = self.turn(client, conversation, "查看第 6 帧实况")
-                self.assertIn("实况为第 6 帧", self.wait_reply(client, conversation, observed)["text"])
+                observed = self.turn(client, conversation, "查看第 5 帧实况")
+                self.assertIn("实况为第 5 帧", self.wait_reply(client, conversation, observed)["text"])
                 future = self.turn(client, conversation, "查看 +5 帧实况")
-                self.assertIn("第 12 帧实况尚未到达", self.wait_reply(client, conversation, future)["text"])
+                self.assertIn("第 11 帧实况尚未到达", self.wait_reply(client, conversation, future)["text"])
                 remote.broken = True
                 failed = self.turn(client, conversation, "推进一帧")
                 self.assertTrue(self.wait_reply(client, conversation, failed)["failed"])
-                self.assertEqual(client.app.state.store.context(conversation)["cutoff"], 7)
+                self.assertEqual(client.app.state.store.context(conversation)["cutoff"], 6)
 
                 other = client.post("/api/conversations").json()["conversation_id"]
                 remote.broken = False
@@ -261,13 +261,32 @@ class ReplayTests(unittest.TestCase):
                 self.assertIn("回放结束", self.wait_reply(client, other, end)["text"])
                 self.assertNotIn(end, remote.submissions)
 
+    def test_archived_knmi_forecast_keeps_original_provenance(self):
+        with TemporaryDirectory() as directory:
+            remote = TestTransport()
+            config = settings(directory)
+            with TestClient(create_app(config, remote)) as client:
+                conversation = client.post("/api/conversations").json()["conversation_id"]
+                result = ForecastResult.model_validate(make_result("forecast_knmi_dbz", "KNMI-001", 6))
+                context = {"model": result.model, "case_id": result.case_id, "cutoff": result.cutoff,
+                           "result": result.model_dump(), "assessment": assess(result, None, False, config)}
+                with client.app.state.store.connect() as db:
+                    db.execute("UPDATE conversations SET context = ? WHERE id = ?", (json.dumps(context), conversation))
+                question = self.turn(client, conversation, "未来一小时的回波会怎么变？")
+                report = self.wait_reply(client, conversation, question)["forecast"]
+                self.assertEqual((report["frame_interval_minutes"], len(report["frames"])), (5, 12))
+                self.assertEqual(report["model_input"]["label"], "DiffCast–SimVP 单变量")
+                advance = self.turn(client, conversation, "推进一帧")
+                self.assertIn("已归档", self.wait_reply(client, conversation, advance)["text"])
+                self.assertFalse(remote.submissions)
+
     def test_uncertain_submit_retries_same_id(self):
         with TemporaryDirectory() as directory:
             remote = TestTransport()
             remote.fail_once = True
             with TestClient(create_app(settings(directory), remote)) as client:
                 conversation = client.post("/api/conversations").json()["conversation_id"]
-                turn = self.turn(client, conversation, "开始回放 KNMI-001")
+                turn = self.turn(client, conversation, "开始回放 CIKM-001")
                 reply = self.wait_reply(client, conversation, turn)
                 self.assertEqual(reply["job_id"], turn)
                 self.assertEqual(list(remote.submissions), [turn])
@@ -283,13 +302,13 @@ class ReplayTests(unittest.TestCase):
                 needs_case = self.turn(client, chat, "未来一小时可能有降雨吗？")
                 reply = self.wait_reply(client, chat, needs_case)["text"]
                 self.assertIn("要用哪个历史个例", reply)
-                self.assertIn("DiffCast", reply)
+                self.assertIn("MS_DIMNet", reply)
                 self.assertIn("dBZ, KDP, ZDR", reply)
                 self.assertFalse(remote.submissions)
                 choice = self.turn(client, chat, "那就用双偏振")
                 reply = self.wait_reply(client, chat, choice)["text"]
                 self.assertIn("NJU-216-000", reply)
-                self.assertNotIn("KNMI-001", reply)
+                self.assertNotIn("CIKM-001", reply)
 
             with TestClient(create_app(config, remote)) as client:
                 chosen = self.turn(client, chat, "就用 216 号")
@@ -331,24 +350,24 @@ class ReplayTests(unittest.TestCase):
                 self.assertIn("当地最新观测", reply)
                 self.assertNotIn("起报于第", reply)
 
-                multiple = self.turn(client, chat, "KNMI-001 和 NJU-216-000 未来一小时会下雨吗")
+                multiple = self.turn(client, chat, "CIKM-001 和 NJU-216-000 未来一小时会下雨吗")
                 self.assertIn("多个个例", self.wait_reply(client, chat, multiple)["text"])
-                unknown = self.turn(client, chat, "KNMI-999 未来一小时会下雨吗")
+                unknown = self.turn(client, chat, "CIKM-999 未来一小时会下雨吗")
                 self.assertIn("尚未登记", self.wait_reply(client, chat, unknown)["text"])
                 self.assertEqual(list(remote.submissions), [chosen])
 
                 fresh = client.post("/api/conversations").json()["conversation_id"]
                 ask = self.turn(client, fresh, "我只有反射率，接下来半小时会下雨吗")
                 reply = self.wait_reply(client, fresh, ask)["text"]
-                self.assertIn("KNMI-001", reply)
+                self.assertIn("CIKM-001", reply)
                 self.assertNotIn("NJU-216-000", reply)
                 incompatible = self.turn(client, fresh, "216 号")
                 self.assertIn("不满足", self.wait_reply(client, fresh, incompatible)["text"])
                 self.assertNotIn(incompatible, remote.submissions)
-                selected = self.turn(client, fresh, "KNMI-001")
+                selected = self.turn(client, fresh, "CIKM-001")
                 result = self.wait_reply(client, fresh, selected)
-                self.assertEqual(result["model"], "forecast_knmi_dbz")
-                self.assertIn("12 个预报帧", result["text"])
+                self.assertEqual(result["model"], "forecast_cikm_dbz")
+                self.assertIn("10 个预报帧", result["text"])
                 self.assertIn("归一化回波", result["text"])
                 self.assertIn("30 分钟", result["text"])
 

@@ -130,7 +130,7 @@ class WeatherTests(unittest.TestCase):
                 self.assertIn("多个地点", self.wait_turn(client, live, "鼓楼区未来一小时会下雨吗")["text"])
                 self.assertIn("福州", self.wait_turn(client, live, "2")["weather"]["location"])
                 replay = client.post("/api/conversations").json()["conversation_id"]
-                self.assertIn("KNMI-001", self.wait_turn(client, replay, "有哪些可用个例？")["text"])
+                self.assertIn("CIKM-001", self.wait_turn(client, replay, "有哪些可用个例？")["text"])
 
     def test_weather_configuration_and_unavailable_response(self):
         with TemporaryDirectory() as directory:

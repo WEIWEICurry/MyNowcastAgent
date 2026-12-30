@@ -6,6 +6,10 @@ CATALOG = json.loads(Path(__file__).with_name("catalog.json").read_text(encoding
 DATASETS = CATALOG["datasets"]
 MODELS = CATALOG["models"]
 CASES = {case["id"]: case for case in CATALOG["cases"]}
+ARCHIVED_MODELS = CATALOG["archived_models"]
+ARCHIVED_CASES = CATALOG["archived_cases"]
+REPORT_MODELS = MODELS | ARCHIVED_MODELS
+CASE_DOMAINS = {key: case["domain"] for key, case in CASES.items()} | ARCHIVED_CASES
 
 
 def compatible(case, model):
