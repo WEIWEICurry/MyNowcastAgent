@@ -450,3 +450,11 @@ button:focus-visible, summary:focus-visible, textarea:focus-visible { outline: 2
 .chat-dialog .danger {background:#b02236;color:white}
 .chat-dialog button:disabled {opacity:.5}
 .scope button {background:none;border:0;color:var(--blue);font-size:13px}
+
+.bj-layer {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.bj-region {padding:12px;background:#edf4fa;line-height:2;border-radius:10px}
+.bj-region select,.speed,.bj-region button {padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:white;color:var(--ink);max-width:100%}
+.bj-region button {margin-left:5px;background:#175bbd;color:white}
+.bj-region a {color:inherit}
+@container(max-width:520px){.duty-bars:has(button:nth-child(9)) button:nth-child(even) span{display:none}}
+@media(max-width:680px){.toolbar-context {gap:3px}.toolbar-context:has(.speed) .mode {display:none}}

@@ -30,12 +30,12 @@ def packed(bits):
     return base64.b64encode(zlib.compress(np.packbits(bits).tobytes())).decode("ascii")
 
 
-def grid_frame(field, mask, threshold):
+def grid_frame(field, mask, threshold, dbz=False):
     valid = mask & np.isfinite(field)
     hits = valid & (field > 0) & (field >= threshold) if threshold is not None else np.zeros_like(valid)
     zones = {}
     # Keep native resolution. Zero marks missing data, 1..255 encode clipped intensity.
-    scale = 80 if field.shape == (256, 256) else 1
+    scale = 80 if dbz or field.shape == (256, 256) else 1
     preview = np.where(valid, 1 + np.clip(field / scale, 0, 1) * 254, 0).astype(np.uint8)
     for i, rows in enumerate(np.array_split(np.arange(field.shape[0]), 3)):
         for j, cols in enumerate(np.array_split(np.arange(field.shape[1]), 3)):
@@ -49,7 +49,7 @@ def grid_frame(field, mask, threshold):
     return {"zones": zones, "preview": f"z:{field.shape[0]}:{image}"}
 
 
-def build_evidence(prediction, observed, mask, cutoff, threshold):
+def build_evidence(prediction, observed, mask, cutoff, threshold, dbz=False):
     observation = summarize_frame(observed, mask, threshold)
     frames = [
         {
@@ -61,5 +61,5 @@ def build_evidence(prediction, observed, mask, cutoff, threshold):
     ]
     return {
         "observation": observation, "frames": frames, "threshold": threshold,
-        "grid": [grid_frame(field, mask, threshold) for field in (observed, *prediction)],
+        "grid": [grid_frame(field, mask, threshold, dbz) for field in (observed, *prediction)],
     }

@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 $sshOptions = @('-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'UpdateHostKeys=no', '-o', 'ConnectTimeout=8')
 $root = Split-Path -Parent $PSScriptRoot
 $workerDir = Join-Path $root 'worker'
-$files = @('catalog.json', 'config.py', 'registry.py', 'evidence.py', 'infer.py', 'dispatch.py', 'settings.example.json', 'verify_initial.py')
+$files = @('beijing.py', 'catalog.json', 'config.py', 'registry.py', 'evidence.py', 'infer.py', 'dispatch.py', 'settings.example.json', 'verify_initial.py')
 $sourceFiles = $files | ForEach-Object { Join-Path $workerDir $_ }
 
 ssh @sshOptions $Target "umask 077; mkdir -p $Folder"

@@ -1,5 +1,6 @@
 "use client";
 
+import { Locations, type Beijing } from "./beijing";
 import RadarView from "./radar-view";
 import { useEffect, useState } from "react";
 
@@ -10,6 +11,7 @@ type Zone = {
   changes: ({ old: number; new: number; valid: number } | null)[];
 };
 export type Duty = {
+  beijing?: Beijing;
   case_id: string; cutoff: number; version: string; unit: string; threshold: number | null;
   rule?: string; priorImages?: string[]; findings?: string[]; area: number; duration: number; images: string[]; rows: Zone[]; k: number;
   minutes: number; selected: string[]; focus: string; lead: number; job: string; previousJob?: string;
@@ -19,6 +21,8 @@ export type Duty = {
 const pct = (v: number | null) => v === null ? "缺测" : (v*100).toFixed(2)+"%";
 const when = (i: number) => i === 0 ? "实况" : "+"+i*6;
 export default function DutyCard({data:d, text, send}: {data:Duty; text:string; send?:(s:string)=>void}) {
+  const bj=d.beijing;
+  const [place,choosePlace]=useState(bj?.place??"");
   const [focus, setFocus] = useState(d.focus);
   const [lead, setLead] = useState(d.lead);
   const [playing, setPlaying] = useState(false);
@@ -44,14 +48,15 @@ export default function DutyCard({data:d, text, send}: {data:Duty; text:string; 
   const shortList = d.rows.slice(0,Math.max(3,d.selected.length));
   if (!shortList.includes(zone)) shortList.push(zone);
   return <section className="forecast-report duty">
-    <header><div><small>历史演练　/　{d.case_id}　·　第 {d.cutoff} 帧起报　·　{d.version}</small>
+    <header><div><small>{bj?"北京历史演练 · 2025-07-05 "+bj.times[0]+" 北京时间 · 跨域未校准":d.case_id+" · 第 "+d.cutoff+" 帧起报"}　·　{d.version}</small>
       <h3>{d.selected.length ? headline : "暂无确认的优先区域"}</h3></div>
       <b>{d.minutes} 分钟 · {d.k} 个名额</b></header>
     {d.findings?.map(t=><div key={t} className="finding">{t}</div>)}
+    {bj && <Locations data={bj} lead={lead} place={place} choose={choosePlace} send={send}/>}
     <div className="duty-layout">
-      <RadarView image={d.images[lead]} prior={d.priorImages?.[lead]} select={select} focus={focus} lead={lead} cutoff={d.cutoff} dbz={d.unit==="dBZ"}/>
+      <RadarView location={bj?place:undefined} image={d.images[lead]} prior={d.priorImages?.[lead]} select={select} focus={focus} lead={lead} cutoff={d.cutoff} dbz={d.unit==="dBZ"}/>
       <div className="duty-list">
-        <div className="duty-label"><strong>复核顺序</strong><button onClick={()=>setAll(!all)}>{all?"收起":"全部 9 区"}</button></div>
+        <div className="duty-label"><strong>网格复核顺序</strong><button onClick={()=>setAll(!all)}>{all?"收起":"全部 9 区"}</button></div>
         {(all?d.rows:shortList).map(r=>
           <button className="duty-row" key={r.name} aria-pressed={r.name===focus} onClick={()=>select(r.name)}>
             <strong>{r.name}</strong>
@@ -78,7 +83,7 @@ export default function DutyCard({data:d, text, send}: {data:Duty; text:string; 
       <button key={i} aria-pressed={i===lead} onClick={()=>choose(i)} title={when(i)+" · "+pct(p.rate)}>
         <i style={{height:(p.rate??0)*100/max+"%",background:i===0?"#31a48e":(p.rate??0)>=d.area?"#3469da":"#b0c4ec"}}/>
         {p.rate!==null && <em style={{bottom:p.rate*100/max+"%"}}>{pct(p.rate)}</em>}
-        <span>{p.rate===null?"—":when(i)}</span>
+        <span>{bj?bj.times[i]:p.rate===null?"—":when(i)}</span>
       </button>)}
       <div style={{bottom:d.area/max*100+"%"}}/>
     </div>
@@ -103,7 +108,8 @@ export default function DutyCard({data:d, text, send}: {data:Duty; text:string; 
         <select aria-label="复核名额" value={d.k} onChange={e=>send("名额改为"+e.target.value)}>
           {d.rows.map((_,i)=><option key={i} value={i+1}>{i+1} 个名额</option>)}
         </select>
-        <button onClick={()=>send("推进一帧，复核 "+focus)}>推进一帧 →</button>
+        <button disabled={bj?.last} onClick={()=>send("推进一帧，复核 "+(place||focus))}>推进一帧 →</button>
+        {bj&&<button onClick={()=>send("切换到 "+(bj.model==="SARPolNet"?"MS_DIMNet":"SARPolNet")+" 同时刻起报")}>切换模型</button>}
         <button onClick={()=>send(d.draft?"确认交班":"生成交班稿")}>{d.draft?"确认交班":"生成交班稿"}</button>
       </div>
       <div className="duty-actions">
@@ -111,6 +117,6 @@ export default function DutyCard({data:d, text, send}: {data:Duty; text:string; 
         {["待核实","已查看"].map(s=><button key={s} onClick={()=>send(focus+" 标记"+s+"，备注："+note)}>{s}</button>)}
       </div>
     </>}
-    <small>模拟网格仅供回波复核，无法据此判断道路积水或通行状态。</small>
+    <small>历史演练仅供回波复核，无法据此判断道路积水或通行状态。</small>
   </section>;
 }

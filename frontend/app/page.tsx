@@ -24,13 +24,13 @@ type ChatEvent = {
   weather?: WeatherResult;
 };
 
-type Mode = "live" | "replay";
+type Mode = "live" | "replay" | "beijing";
 type Conversation = { renamed?: boolean; id: string; title: string; mode?: Mode };
 type Turn = { id: string; question?: ChatEvent; steps: ChatEvent[]; answer?: ChatEvent };
 
 const scenarios = [
-  { name: "MS_DIMNet", model: "RadarCIKM · 单变量相对高回波跟踪", frames: "5 帧观测 → 10 帧外推 · 每帧 6 分钟" },
-  { name: "SARPolNet", model: "NJU-CPOL · 双偏振强回波监测", frames: "10 帧观测 → 10 帧外推 · 每帧 6 分钟" },
+  { name: "MS_DIMNet", model: "北京 BJXCN · 组合反射率", frames: "5 帧观测 → 10 帧外推 · 每帧 6 分钟" },
+  { name: "SARPolNet", model: "北京 BJXCN · 2 km 双偏振", frames: "10 帧观测 → 10 帧外推 · 每帧 6 分钟" },
 ];
 const activeKey = "nowcast-conversation";
 const historyKey = "nowcast-conversation-history";
@@ -76,31 +76,32 @@ function RadarMark({ className = "" }: { className?: string }) {
 }
 
 function Welcome({ onSend, disabled }: { onSend: (text: string) => void; disabled: boolean }) {
-  const [cases,setCases] = useState(["CIKM-001","NJU-216-000"]);
-  const [minutes,setMinutes] = useState(30);
+  const [start,setStart] = useState("03:33");
+  const [minutes,setMinutes] = useState(60);
   const [limit,setLimit] = useState(2);
   return <div className="welcome duty-home">
     <div className="home-intro">
-      <small>交通防汛　 /　历史雷达演练</small>
+      <small>北京交通防汛　 /　2025 年 7 月 5 日 · 历史演练</small>
       <h1>短临降水研判工作台</h1>
-      <p>选择一次降水过程，确定优先复核区域。新观测到达后，再检查上一轮判断。</p>
+      <p>选择模拟起报时刻，查看北京各区及高速沿线未来一小时的雷达回波。</p>
       <div className="radar-figure" aria-hidden="true"><span className="radar-orbit"/><span className="radar-sweep"/><i className="echo echo-one"/><i className="echo echo-two"/></div>
     </div>
     <div className="home-options"><strong>布置值班任务</strong>
+      <label>北京时间 <select value={start} onChange={e=>setStart(e.target.value)}>{Array.from({length:12},(_,i)=>{
+        const t=213+i*6;const v="0"+Math.floor(t/60)+":"+String(t%60).padStart(2,"0");return <option key={v}>{v}</option>
+      })}</select></label>
       <label>预报时段 <select value={minutes} onChange={e=>setMinutes(+e.target.value)}>{[18,30,60].map(x=><option key={x} value={x}>{x} 分钟</option>)}</select></label>
       <label>复核名额 <select value={limit} onChange={e=>setLimit(+e.target.value)}>{Array.from({length:9},(_,i)=><option key={i} value={i+1}>{i+1} 个</option>)}</select></label>
     </div>
     <div className="scenarios">{scenarios.map((scene,i)=><section key={scene.name}>
       <small>{scene.model}</small>
       <h2>{scene.name}</h2>
-      <p>{i?"dBZ、KDP、ZDR → dBZ":"单通道反射率 → 归一化回波"}</p>
+      <p>{i?"dBZ、KDP、ZDR → dBZ":"组合反射率 → 演示 dBZ"}</p>
       <p>{scene.frames}</p>
-      <div><select aria-label={scene.name+" 个例"} value={cases[i]} onChange={e=>setCases(cases.map((c,j)=>i===j?e.target.value:c))}>
-        {(i?["NJU-216-000","NJU-217-000","NJU-218-000"]:["CIKM-001","CIKM-002","CIKM-003"]).map(c=><option key={c}>{c}</option>)}
-      </select>
-      <button className="scenario" disabled={disabled} onClick={()=>onSend("用 "+cases[i]+" 开始值班，未来 "+minutes+" 分钟优先复核 "+limit+" 个区域。")}>开始演练　→</button></div>
+      <div><small>起报 {start}</small>
+      <button className="scenario" disabled={disabled} onClick={()=>onSend("用 "+scene.name+" 从 "+start+" 开始北京值班，未来 "+minutes+" 分钟优先复核 "+limit+" 个区域。")}>开始演练　→</button></div>
     </section>)}</div>
-    <footer>模拟责任区采用 3 × 3 雷达网格，研判结果仅供历史复核。</footer>
+    <footer>北京真实历史观测 · 冻结权重跨域演练，未经本地校准。输入“海淀区未来一小时会下雨吗？”可直接开始。</footer>
   </div>;
 }
 
@@ -262,8 +263,17 @@ export default function Chat() {
   const archived = selected?.mode === "live";
   const latest = events.findLast((event) => event.kind === "assistant" && event.case_id);
   const busy = sending || Boolean(pending);
+  const [speed,setSpeed] = useState(0);
+  const bj = lastTurn?.answer?.duty?.beijing;
+  useEffect(()=>{
+    if (!speed || busy || draft) return;
+    if (!bj || bj.last || error || lastTurn?.answer?.duty?.draft) {setSpeed(0);return;}
+    const timer = setTimeout(()=>void send("推进一帧"+(bj.place?"，研判 "+bj.place:"")),speed*1000);
+    return ()=>clearTimeout(timer);
+  },[speed,busy,bj,session,error,draft]);
 
   function select(id: string | undefined) {
+    setSpeed(0);
     if (currentSession.current !== id) {
       currentSession.current = id;
       cursor.current = 0;
@@ -322,10 +332,10 @@ export default function Chat() {
       let id = currentSession.current;
       if (!id) {
         id = (await request<{ conversation_id: string }>("/api/conversations", {
-          method: "POST", body: JSON.stringify({ mode: "replay" }),
+          method: "POST", body: JSON.stringify({ mode: "beijing" }),
         })).conversation_id;
         select(id);
-        const entry: Conversation = { id, title: text, mode: "replay" };
+        const entry: Conversation = { id, title: text, mode: "beijing" };
         setHistory((entries) => {
           const updated = [entry, ...entries].slice(0, 30);
           localStorage.setItem(historyKey, JSON.stringify(updated));
@@ -402,7 +412,10 @@ export default function Chat() {
             <span>{selected?.title ?? "新对话"}</span>
           </div>
           <div className="toolbar-context">
-            {latest && <span className="current-case">{latest.case_id} · 第 {latest.cutoff} 帧</span>}
+            {(bj||speed>0) && <select className="speed" value={speed} aria-label="模拟时钟" onChange={e=>setSpeed(+e.target.value)}>
+              <option value={0}>手动推进</option><option value={6}>自动 · 间隔 6 秒</option><option value={30}>自动 · 间隔 30 秒</option>
+            </select>}
+            {bj?<strong>北京 {bj.times[0]}</strong>:latest && <span className="current-case">{latest.case_id} · 第 {latest.cutoff} 帧</span>}
             <span className="mode"><i /> {archived ? "只读历史" : "模拟值班"}</span>
           </div>
         </header>
@@ -436,7 +449,7 @@ export default function Chat() {
             <form className="composer" onSubmit={submit}>
               <label htmlFor="message" className="sr-only">输入研判请求</label>
               <textarea id="message" value={draft} rows={2} maxLength={2000}
-                placeholder={latest ? "问「刚才第二个怎么样了」或「生成交班稿」…" : "选择一个个例，或问未来一小时的回波会怎么变…"}
+                placeholder={latest ? "问「刚才第二个怎么样了」或「生成交班稿」…" : "问「海淀区未来一小时会下雨吗」或「京藏高速沿线呢」…"}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -447,7 +460,7 @@ export default function Chat() {
               <div className="composer-actions">
                 <div className="quick-actions">
                     <button type="button" onClick={() => void send("未来半小时优先复核哪两个区域？")} disabled={busy}>优先复核清单</button>
-                    <button type="button" onClick={() => void send("有哪些可用个例？")} disabled={busy}>查看可用个例</button>
+                    <button type="button" onClick={() => void send("有哪些可用个例？")} disabled={busy}>查看模拟时间</button>
                     {latest && <button type="button" onClick={() => void send("推进一帧")} disabled={busy}>推进一帧 <span aria-hidden="true">→</span></button>}
                 </div>
                 <button className="send" type="submit" disabled={busy || !draft.trim()} aria-label="发送消息">↑</button>

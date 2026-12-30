@@ -11,7 +11,7 @@ from worker.registry import ARCHIVED_CASES, ARCHIVED_MODELS, CASES, MODELS, REPO
 
 from .assessment import REVIEWS, ForecastResult, assess, forecast_heading, forecast_presentation, reply_from_facts
 from .llm import Intent, local_intent
-from . import duty
+from . import duty, beijing
 from .remote import RemoteUnavailable
 
 
@@ -168,6 +168,8 @@ class Agent:
     def parse_intent(self, state):
         context = state["context"]
         text = state["turn"]["text"]
+        if context.get("mode") == "beijing":
+            return {"intent":{"action":"beijing"}}
         if context.get("mode") == "live":
             return {"intent": {"action": "live_weather"}}
         if context.get("weather", {}).get("pending"):
@@ -203,6 +205,8 @@ class Agent:
         return {"outcome": outcome}
 
     def route(self, state):
+        if state["intent"]["action"] == "beijing":
+            return {"outcome":beijing.plan(state["turn"]["text"],state["context"],self.settings,self.analyst)}
         if state["intent"]["action"] == "live_weather":
             return self.respond_to_weather(state)
         intent = Intent.model_validate(state["intent"])
@@ -362,6 +366,9 @@ class Agent:
             if getattr(result, key) != work[key]:
                 raise ValueError(f"unexpected result identity: {key}")
         model = REPORT_MODELS[result.model]
+        bj = result.case_id == beijing.CASE
+        if bj:
+            model = {**model,"unit":"dBZ"}
         if (result.horizon, result.version, result.unit) != (model["horizon"], model["version"], model["unit"]):
             raise ValueError("unexpected model version or output contract")
         if result.unit == "dBZ" and result.threshold != work["threshold_dbz"]:
@@ -379,6 +386,8 @@ class Agent:
             "cutoff": result.cutoff, "result": result.model_dump(), "assessment": evidence,
             "observations": observations,
         }
+        if bj:
+            updated["mode"]="beijing"
         if result.grid:
             zone_obs = dict(context.get("zone_obs", {})) if continues else {}
             zone_obs[str(result.cutoff)] = {
@@ -394,6 +403,8 @@ class Agent:
             if continues and context.get("duty"):
                 updated["duty"] = context["duty"]
             answer = duty.respond(updated, work["task"], self.settings, self.analyst, state["turn"]["text"], True)
+            if bj:
+                answer = beijing.enrich(answer,work["task"],self.settings)
         else:
             answer = reply_from_facts(
                 evidence, result, question["text"] if question else state["turn"]["text"],
@@ -423,7 +434,8 @@ class Agent:
                 model = MODELS[plan["model"]]
                 self.store.progress(
                     turn, "submit", plan, "routing",
-                    f'已为 {plan["case_id"]} 选择 {model["label"]}。{route_reason(model)}',
+                    (f'北京 {beijing.stamp(plan["cutoff"])} · {model["label"]} · 读取 {model["history"]} 帧 BJXCN 观测。'
+                     if plan["case_id"] == beijing.CASE else f'已为 {plan["case_id"]} 选择 {model["label"]}。{route_reason(model)}'),
                 )
             else:
                 self.store.finish(
