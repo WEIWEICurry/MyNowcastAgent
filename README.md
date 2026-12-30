@@ -4,7 +4,7 @@
 
 现有版本见 [项目简介](INTRODUCTION.md) 和 [天气 Agent 设计](docs/weather-agent.md)。
 
-**第五章重构提案（待评审，尚未实现）** 围绕交通防汛模拟值班，研究如何用两套雷达模型生成、更新和核查重点复核清单。详见 [产品需求与工作台设计](docs/chapter-5-product.md) 和 [第五章写作与实验方案](docs/chapter-5-evaluation.md)。
+**第五章重构设计（尚未实现）** 面向交通防汛值班，利用两套雷达模型生成、更新和核查重点复核清单。详见 [产品需求与工作台设计](docs/chapter-5-product.md) 和 [第五章写作与功能测试方案](docs/chapter-5-evaluation.md)。
 
 ## 本地启动
 
