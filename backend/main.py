@@ -30,6 +30,15 @@ class Message(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+class RenameConversation(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def trim(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
 class CreateConversation(BaseModel):
     mode: Literal["live", "replay"] = "replay"
 
@@ -83,6 +92,24 @@ def create_app(settings=None, transport=None, analyst=None, weather=None):
         mode = conversation.mode if conversation else "replay"
         return {"conversation_id": app.state.store.create(mode)}
 
+    @app.patch("/api/conversations/{conversation_id}")
+    def rename(conversation_id: UUID, data: RenameConversation):
+        try:
+            app.state.store.rename(conversation_id.hex, data.title)
+        except MissingConversation as error:
+            raise HTTPException(404, "会话不存在") from error
+        return {"title": data.title}
+
+    @app.delete("/api/conversations/{conversation_id}")
+    def delete(conversation_id: UUID):
+        try:
+            app.state.store.delete(conversation_id.hex)
+        except MissingConversation as error:
+            raise HTTPException(404, "会话不存在") from error
+        except BusyConversation as error:
+            raise HTTPException(409, "该对话仍有任务执行中，请完成后再删除。") from error
+        return {"deleted": True}
+
     @app.post("/api/conversations/{conversation_id}/messages", status_code=202)
     def message(conversation_id: UUID, message: Message):
         try:
@@ -98,7 +125,10 @@ def create_app(settings=None, transport=None, analyst=None, weather=None):
     @app.get("/api/conversations/{conversation_id}/events")
     def events(conversation_id: UUID, after: int = Query(0, ge=0)):
         try:
-            return {"events": app.state.agent.events(conversation_id.hex, after)}
+            packet = {"events": app.state.agent.events(conversation_id.hex, after)}
+            if after == 0:
+                packet["title"] = app.state.store.title(conversation_id.hex)
+            return packet
         except MissingConversation as error:
             raise HTTPException(404, "会话不存在") from error
 
