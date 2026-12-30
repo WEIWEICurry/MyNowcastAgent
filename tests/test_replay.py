@@ -318,7 +318,7 @@ class ReplayTests(unittest.TestCase):
                 self.assertIn("10 个预报帧", result["text"])
                 self.assertEqual(result["forecast"]["frame_interval_minutes"], 6)
                 self.assertEqual(result["forecast"]["model_input"], {
-                    "label": "Work2 双偏振", "domain": "NJU-CPOL", "channels": ["dBZ", "KDP", "ZDR"], "history": 10,
+                    "label": "SARPolNet 双偏振", "domain": "NJU-CPOL", "channels": ["dBZ", "KDP", "ZDR"], "history": 10,
                 })
                 self.assertIn("60 分钟", result["forecast"]["scope"])
                 self.assertIn("地面是否降雨", result["text"])

@@ -29,6 +29,14 @@ class Intent(BaseModel):
     ambiguous_case: bool = False
 
 
+class DutyPlan(BaseModel):
+    operation: Literal["rank", "inspect", "draft", "intensity", "peak", "trend", "revision", "verify", "other"]
+    minutes: int | None = Field(default=None, ge=1, le=1440)
+    limit: int | None = Field(default=None, ge=1, le=9)
+    zone: str | None = Field(default=None, pattern="^[ABC][123]$")
+    position: int | None = Field(default=None, ge=1, le=9)
+
+
 class EvidenceSelection(BaseModel):
     evidence_ids: list[str] = Field(max_length=4)
     review: Literal["next_frame", "affected_grid", "aligned_forecast"]
@@ -80,7 +88,7 @@ def local_intent(message):
     candidates = case_candidates(text)
     case_id = next(iter(candidates)) if len(candidates) == 1 else None
     model = None
-    if re.search(r"双偏振|三变量|多变量|work2|forecast_njucpol_dualpol|kdp.{0,10}zdr|nju[- ]?cpol", text):
+    if re.search(r"双偏振|三变量|多变量|sar[ _-]?pol[ _-]?net|work2|forecast_njucpol_dualpol|kdp.{0,10}zdr|nju[- ]?cpol", text):
         model = "forecast_njucpol_dualpol"
     if re.search(r"单变量|ms[ _-]?dimnet|forecast_cikm_dbz|(?:只用|只有|仅有|仅用|只拿到)\s*(?:dbz|反射率)|反射率单通道|cikm(?!-)", text):
         model = "forecast_cikm_dbz" if model is None else None
@@ -125,7 +133,7 @@ def local_intent(message):
     elif re.search(r"怎么|如何|区别|为什么|支持|介绍|是什么", text):
         action = "help"
     elif case_id or re.search(r"回放|起报|外推|开始监测|^开始", text) or (
-        model and re.fullmatch(r"(?:那就|就)?(?:先)?(?:选|用)?\s*(?:双偏振|三变量|单变量|work2|ms[ _-]?dimnet)(?:那个|模型)?[吧。！! ]*", text)
+        model and re.fullmatch(r"(?:那就|就)?(?:先)?(?:选|用)?\s*(?:双偏振|三变量|单变量|sar[ _-]?pol[ _-]?net|work2|ms[ _-]?dimnet)(?:那个|模型)?[吧。！! ]*", text)
     ):
         action = "begin"
     else:
@@ -214,6 +222,22 @@ class Analyst:
         if not selection.evidence_ids or any(key not in facts for key in selection.evidence_ids):
             return None
         return selection
+
+    def plan_duty(self, text, state):
+        plan = self._call("plan_duty", DutyPlan,
+            "交通防汛模拟值班。识别调整复核名额或时段(rank)、追问某区或清单名次(inspect)、"
+            "反射率或回波强度峰值(intensity)、覆盖峰值(peak)、首末趋势(trend)、同目标修订(revision)、已到实况核查(verify)、交班草稿(draft)。只提取明确参数，其他请求用 other。禁止推进观测或修改记录。",
+            {"message": text, "current": {k: state[k] for k in ("minutes", "k", "selected")}})
+        if not plan or plan.operation == "other":
+            return None
+        zone = plan.zone
+        if plan.position:
+            if plan.position > len(state["selected"]):
+                return {"error": "该名次没有入选对象。请指定一个网格。"}
+            zone = state["selected"][plan.position - 1]
+        return {"analysis": plan.operation, "k": plan.limit or state["k"], "minutes": plan.minutes or state["minutes"],
+                "focus": zone, "draft": plan.operation == "draft", "mark": None,
+                "note": "", "target": None, "confirm": False}
 
     def interpret_weather(self, text, pending=None):
         fallback = local_weather_intent(text, pending)

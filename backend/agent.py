@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import logging
+import re
 from typing import TypedDict
 
 from langchain_core.tools import StructuredTool
@@ -10,6 +11,7 @@ from worker.registry import ARCHIVED_CASES, ARCHIVED_MODELS, CASES, MODELS, REPO
 
 from .assessment import REVIEWS, ForecastResult, assess, forecast_heading, forecast_presentation, reply_from_facts
 from .llm import Intent, local_intent
+from . import duty
 from .remote import RemoteUnavailable
 
 
@@ -50,6 +52,7 @@ class TurnState(TypedDict, total=False):
     context: dict
     intent: dict
     remote_result: dict
+    task: dict | None
     outcome: dict
 
 
@@ -73,6 +76,24 @@ def route_reason(model):
     return f'该个例是 {model["domain"]} 数据，提供 {model["history"]} 帧 {variables}，可外推 {model["horizon"]} 帧{model["unit"]}。'
 
 
+def display_names(event):
+    """Normalize generated fields without rewriting the stored user text or operator notes."""
+    if event["kind"] == "user":
+        return
+    def rename(text):
+        return re.sub(r"(?<![A-Za-z0-9])Work2(?![A-Za-z0-9])", "SARPolNet", text)
+    for obj in (event, event.get("forecast") or {}, event.get("duty") or {}):
+        for key in ("version", "scope", "label"):
+            if obj.get(key):
+                obj[key] = rename(obj[key])
+        if obj.get("model_input"):
+            obj["model_input"]["label"] = rename(obj["model_input"]["label"])
+        for key in ("text", "draft", "handover"):
+            if obj.get(key):
+                generated, sep, notes = obj[key].partition("人工记录：")
+                obj[key] = rename(generated) + sep + notes
+
+
 class Agent:
     def __init__(self, store, settings, analyst, transport, checkpointer, weather):
         self.store = store
@@ -85,13 +106,13 @@ class Agent:
         graph.add_node("parse_intent", self.parse_intent)
         graph.add_node("route", self.route)
         graph.add_node("call_cikm", self.run_skill("forecast_cikm_dbz"))
-        graph.add_node("call_work2", self.run_skill("forecast_njucpol_dualpol"))
+        graph.add_node("call_sarpolnet", self.run_skill("forecast_njucpol_dualpol"))
         graph.add_node("assessment", self.assessment)
         graph.add_conditional_edges(START, self.entry, {
-            "new": "parse_intent", "cikm": "call_cikm", "work2": "call_work2", "result": "assessment",
+            "new": "parse_intent", "cikm": "call_cikm", "sarpolnet": "call_sarpolnet", "result": "assessment",
         })
         graph.add_edge("parse_intent", "route")
-        for node in ("route", "call_cikm", "call_work2", "assessment"):
+        for node in ("route", "call_cikm", "call_sarpolnet", "assessment"):
             graph.add_edge(node, END)
         self.graph = graph.compile(checkpointer=checkpointer)
 
@@ -108,6 +129,8 @@ class Agent:
                     event["forecast"] = card
             except (KeyError, TypeError, ValueError):
                 log.warning("Historical forecast evidence unavailable for %s", event["turn_id"])
+        for event in events:
+            display_names(event)
         return events
 
     def legacy_forecast(self, conversation, event):
@@ -139,7 +162,7 @@ class Agent:
     @staticmethod
     def entry(state):
         if state["stage"] == "submit":
-            return "cikm" if state["turn"]["work"]["model"] == "forecast_cikm_dbz" else "work2"
+            return "cikm" if state["turn"]["work"]["model"] == "forecast_cikm_dbz" else "sarpolnet"
         return state["stage"]
 
     def parse_intent(self, state):
@@ -151,6 +174,19 @@ class Agent:
             radar = local_intent(text)
             if not (radar.case_id or radar.action in {"advance", "list_cases", "observation", "status"}):
                 return {"intent": {"action": "live_weather"}}
+        radar = local_intent(text.partition("备注")[0])
+        task = duty.request(text, context)
+        if not task and context.get("pending_duty") and radar.case_id:
+            task = context["pending_duty"]
+            radar.model = radar.model or task.get("requested_model")
+        if not task and context.get("duty") and radar.action == "help" and hasattr(self.analyst, "plan_duty"):
+            task = self.analyst.plan_duty(text, context["duty"])
+        if radar.action == "advance" and context.get("duty") and not task:
+            task = duty.request("推进一帧", context)
+        if not task and radar.case_id and radar.model and radar.action == "begin":
+            return {"intent": radar.model_dump()}
+        if task and not radar.live:
+            return {"intent": radar.model_dump(), "task": task}
         intent = self.analyst.interpret(text, {
             key: context[key] for key in ("case_id", "model", "cutoff", "pending_forecast") if key in context
         })
@@ -184,6 +220,26 @@ class Agent:
                          "如果想用历史数据演练，可以选一个个例。\n\n" + model_guidance(model_id),
                 "context": {key: value for key, value in context.items() if key != "pending_forecast"},
             }}
+
+        task = state.get("task")
+        if task:
+            if "error" in task:
+                return {"outcome": {"reply": task["error"]}}
+            if intent.ambiguous_case or (not intent.case_id and not active_case):
+                return {"outcome": {"reply": "请选择一个演练个例。" + case_list(model_id),
+                                    "context": {**context, "pending_duty": {**task, "requested_model": model_id}}}}
+            if intent.action != "advance":
+                if active_case and (not intent.case_id or intent.case_id == active_case) and (
+                    not model_id or model_id == context.get("model")
+                ) and "重新" not in text.partition("备注")[0]:
+                    return {"outcome": duty.respond(context, task, self.settings, self.analyst, text)}
+                if active_case and not intent.case_id and model_id and model_id != context["model"]:
+                    return {"outcome": {"reply": f"当前个例不兼容。可选择 {case_list(model_id)}。",
+                                        "context": {**context, "pending_duty": {**task, "requested_model": model_id}}}}
+                intent.case_id = intent.case_id or active_case
+                intent.action = "begin"
+                if intent.case_id != active_case and (task.get("mark") or task.get("confirm")):
+                    return {"outcome": {"reply": "请先开始对应个例，再进行标记或交班。"}}
 
         question = None
         if intent.action == "forecast":
@@ -271,7 +327,10 @@ class Agent:
                 choice = f'可用 {MODELS[model_id]["label"]} 的个例有 {case_list(model_id)}。'
                 explanation = f'{case_id} 的数据域或变量不满足该模型的要求。{choice}'
             else:
-                explanation = f"{case_id} 没有唯一兼容的模型。请重新选择个例或明确模型。"
+                required = next((m["channels"] for m in MODELS.values() if m["domain"] == case["domain"]), [])
+                missing = [x for x in required if x not in case["channels"]]
+                explanation = (f"{case_id} 缺少 {'、'.join(missing)}，无法提交推理。" if missing else
+                               f"{case_id} 没有唯一兼容的模型。请重新选择个例或明确模型。")
             return {"outcome": {
                 "reply": explanation,
                 **({"context": {**context, "pending_forecast": {"question": question, "model": model_id}}}
@@ -284,7 +343,7 @@ class Agent:
         return {"outcome": {"plan": {
             "case_id": case_id, "cutoff": cutoff, "model": model_id,
             "threshold_dbz": self.settings.threshold_dbz, "restart": intent.action != "advance",
-            "question": question,
+            "question": question, "task": task,
         }}}
 
     def run_skill(self, model_id):
@@ -315,17 +374,33 @@ class Agent:
         if "observed" in evidence["facts"]:
             observations[str(result.cutoff)] = evidence["facts"]["observed"].replace("最新观测是", "实况为")
         question = work.get("question")
-        answer = reply_from_facts(
-            evidence, result, question["text"] if question else state["turn"]["text"],
-            question.get("lead") if question else None, self.analyst, question,
-        )
+        updated = {
+            "job_id": state["turn"]["id"], "case_id": result.case_id, "model": result.model,
+            "cutoff": result.cutoff, "result": result.model_dump(), "assessment": evidence,
+            "observations": observations,
+        }
+        if result.grid:
+            zone_obs = dict(context.get("zone_obs", {})) if continues else {}
+            zone_obs[str(result.cutoff)] = {
+                z: duty.sample(result.grid[0]["zones"][z], result.threshold)["rate"] for z in duty.ZONES
+            }
+            updated["zone_obs"] = zone_obs
+            if previous and previous.grid:
+                updated["previous"] = context["result"]
+                updated["previous_job"] = context["job_id"]
+        if continues and context.get("duty") and not work.get("task"):
+            work = {**work, "task": duty.request("推进一帧", context)}
+        if work.get("task"):
+            if continues and context.get("duty"):
+                updated["duty"] = context["duty"]
+            answer = duty.respond(updated, work["task"], self.settings, self.analyst, state["turn"]["text"], True)
+        else:
+            answer = reply_from_facts(
+                evidence, result, question["text"] if question else state["turn"]["text"],
+                question.get("lead") if question else None, self.analyst, question,
+            )
         return {"outcome": {
-            **answer,
-            "context": {
-                "job_id": state["turn"]["id"], "case_id": result.case_id, "model": result.model,
-                "cutoff": result.cutoff, "result": result.model_dump(), "assessment": evidence,
-                "observations": observations,
-            },
+            "context": updated, **answer,
             "details": {
                 "risk_status": evidence["status"], "rule_version": evidence["rule_version"],
                 "job_id": state["turn"]["id"], "case_id": result.case_id, "cutoff": result.cutoff,
@@ -353,7 +428,7 @@ class Agent:
             else:
                 self.store.finish(
                     turn, outcome["reply"], outcome.get("context"), llm=outcome.get("llm", False),
-                    **{key: outcome[key] for key in ("forecast", "weather") if key in outcome},
+                    **{key: outcome[key] for key in ("forecast", "weather", "duty", "handover") if key in outcome},
                 )
             return
 
@@ -371,7 +446,7 @@ class Agent:
             outcome = self._invoke(turn, "result", remote_result=response["result"])
             self.store.finish(
                 turn, outcome["reply"], outcome["context"], llm=outcome["llm"],
-                **({"forecast": outcome["forecast"]} if "forecast" in outcome else {}), **outcome["details"],
+                **{k: outcome[k] for k in ("forecast", "duty") if k in outcome}, **outcome["details"],
             )
         elif status == "failed":
             why = "推理超时" if response.get("error") == "inference_timeout" else "远程推理失败"

@@ -32,6 +32,7 @@ class ForecastResult(BaseModel):
     threshold: float | None = Field(allow_inf_nan=False)
     observation: Evidence
     frames: list[ForecastFrame]
+    grid: list[dict] | None = None
 
     @property
     def frame_interval_minutes(self):
@@ -42,6 +43,8 @@ class ForecastResult(BaseModel):
 
     @model_validator(mode="after")
     def validate_alignment(self):
+        if self.model == "forecast_njucpol_dualpol" and self.version == "Work2 B_best epoch25":
+            self.version = "SARPolNet B_best epoch25"
         if len(self.frames) != self.horizon or any(
             frame.lead != lead or frame.target_frame != self.cutoff + lead
             for lead, frame in enumerate(self.frames, start=1)
@@ -158,7 +161,7 @@ def question_scope(question, result):
             scope += f"本次预报覆盖你问的{window}。"
     if question.get("topic") == "rain":
         detail = (
-            "Work2 用双偏振观测外推 dBZ，可作为强回波研判的线索。"
+            "SARPolNet 用双偏振观测外推 dBZ，可作为强回波研判的线索。"
             if result.unit == "dBZ" else
             "归一化回波提供了相对强弱和变化趋势。"
         )

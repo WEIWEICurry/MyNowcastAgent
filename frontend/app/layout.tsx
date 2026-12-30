@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "短临雷达研判",
-  description: "历史雷达逐帧回放与短临回波风险研判",
+  title: "短临降水研判工作台",
+  description: "交通防汛值班演练与雷达预报核查",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
