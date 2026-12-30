@@ -32,6 +32,7 @@ class ForecastResult(BaseModel):
     threshold: float | None = Field(allow_inf_nan=False)
     observation: Evidence
     frames: list[ForecastFrame]
+    grid: list[dict] | None = None
 
     @property
     def frame_interval_minutes(self):

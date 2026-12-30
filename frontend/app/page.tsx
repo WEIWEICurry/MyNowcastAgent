@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
+import DutyCard, { type Duty } from "./duty-card";
 import ForecastCard, { type StructuredForecast } from "./forecast-card";
 import WeatherCard, { type WeatherResult } from "./weather-card";
 
@@ -17,6 +18,8 @@ type ChatEvent = {
   elapsed_seconds?: number;
   failed?: boolean;
   llm?: boolean;
+  duty?: Duty;
+  handover?: string;
   forecast?: StructuredForecast;
   weather?: WeatherResult;
 };
@@ -26,8 +29,8 @@ type Conversation = { id: string; title: string; mode?: Mode };
 type Turn = { id: string; question?: ChatEvent; steps: ChatEvent[]; answer?: ChatEvent };
 
 const scenarios = [
-  { name: "跟踪相对高回波", model: "RadarCIKM · MS_DIMNet · dBZ 单变量输入", frames: "5 帧观测 → 10 帧外推 · 每帧 6 分钟", prompt: "用 CIKM-001 看未来一小时的回波变化。" },
-  { name: "识别强回波时段", model: "NJU-CPOL · Work2 · dBZ、KDP、ZDR 三变量输入", frames: "10 帧观测 → 10 帧外推 · 每帧 6 分钟", prompt: "用 NJU-216-000 看未来一小时的强回波。" },
+  { name: "跟踪相对高回波", model: "RadarCIKM · MS_DIMNet · dBZ 单变量输入", frames: "5 帧观测 → 10 帧外推 · 每帧 6 分钟", prompt: "用 CIKM-001 开始值班，未来半小时优先复核两个区域。" },
+  { name: "识别强回波时段", model: "NJU-CPOL · Work2 · dBZ、KDP、ZDR 三变量输入", frames: "10 帧观测 → 10 帧外推 · 每帧 6 分钟", prompt: "用 NJU-216-000 开始值班，未来半小时优先复核两个区域。" },
 ];
 const weatherScenarios = [
   { name: "比较出发时间", model: "现在走还是等半小时", frames: "按同样的出行时长比较", prompt: "南京，户外活动 20 分钟，现在出发还是等 30 分钟？" },
@@ -81,8 +84,8 @@ function Welcome({ onSend, disabled, mode }: { onSend: (text: string) => void; d
     <div className="welcome">
       <div className="welcome-main">
         <div className="welcome-copy">
-          <h1>{mode === "live" ? "天气与出行" : "未来一小时雷达研判"}</h1>
-          <p>{mode === "live" ? "查逐小时天气，或比较未来一小时的出发窗口。" : "选择一个历史个例，判断哪些时段和区域值得关注。推进一帧，看看判断是否改变。"}</p>
+          <h1>{mode === "live" ? "天气与出行" : "交通防汛值班工作台"}</h1>
+          <p>{mode === "live" ? "查逐小时天气，或比较未来一小时的出发窗口。" : "选择一组历史观测，查看未来半小时的优先复核区域。推进一帧，核对上一轮预报。"}</p>
         </div>
         <div className="radar-figure" aria-hidden="true">
           <span className="radar-orbit" /><span className="radar-sweep" />
@@ -136,7 +139,9 @@ function TaskDetails({ turn }: { turn: Turn }) {
   );
 }
 
-function Answer({ event }: { event: ChatEvent }) {
+function Answer({ event, send }: { event: ChatEvent; send?:(s:string)=>void }) {
+  if (event.duty) return <DutyCard data={event.duty} text={event.text} send={send} />;
+  if (event.handover) return <div className="duty-draft">{event.text}</div>;
   if (event.weather) return <WeatherCard data={event.weather} />;
   if (event.forecast) return <ForecastCard data={event.forecast} llm={event.llm} />;
   const blocks = event.text.split(/\n\s*\n/);
@@ -237,7 +242,7 @@ export default function Chat() {
     const container = scroll.current;
     if (!container || !followScroll.current) return;
     const answer = events.at(-1);
-    const report = (answer?.forecast || answer?.weather) && container.querySelector(".turn:last-child .forecast-report");
+    const report = (answer?.duty || answer?.forecast || answer?.weather) && container.querySelector(".turn:last-child .forecast-report");
     if (report) {
       container.scrollTop += report.getBoundingClientRect().top - container.getBoundingClientRect().top - 12;
     } else {
@@ -318,7 +323,7 @@ export default function Chat() {
     <div className="application">
       {showHistory && <button className="scrim" aria-label="关闭对话历史" onClick={() => setShowHistory(false)} />}
       <aside className={`sidebar ${showHistory ? "sidebar-open" : ""}`} aria-label="对话历史">
-        <div className="brand"><RadarMark /><div><strong>Nowcast</strong><span>短临雷达研判</span></div></div>
+        <div className="brand"><RadarMark /><div><strong>Nowcast</strong><span>交通防汛演练</span></div></div>
         <button className="new-chat" disabled={sending} onClick={() => select(undefined, mode)}>
           <span aria-hidden="true">＋</span> 新建对话
         </button>
@@ -342,7 +347,7 @@ export default function Chat() {
           </div>
           <div className="toolbar-context">
             {latest && <span className="current-case">{latest.case_id} · 第 {latest.cutoff} 帧</span>}
-            <span className="mode"><i /> {mode === "live" ? "公共天气" : "历史雷达回放"}</span>
+            <span className="mode"><i /> {mode === "live" ? "公共天气" : "模拟值班"}</span>
           </div>
         </header>
         <div className="thread" ref={scroll} onScroll={(event) => {
@@ -358,7 +363,7 @@ export default function Chat() {
                 <div className="assistant-content">
                   <h2 className="assistant-label">研判助手</h2>
                   <TaskDetails turn={turn} />
-                  {turn.answer ? <Answer event={turn.answer} /> : !turn.steps.length &&
+                  {turn.answer ? <Answer event={turn.answer} send={turn===lastTurn && !busy ? send : undefined} /> : !turn.steps.length &&
                     <div className="reading" role="status"><span className="signal running" /> 正在理解请求</div>}
                 </div>
               </div>
@@ -375,7 +380,7 @@ export default function Chat() {
               <label htmlFor="message" className="sr-only">输入研判请求</label>
               <textarea id="message" value={draft} rows={2} maxLength={2000}
                 placeholder={mode === "live" ? "输入地点和想查的天气，或比较两个出发时段…" :
-                  latest ? "追问回波走势、关注时段或已到实况…" : "选择一个个例，或问未来一小时的回波会怎么变…"}
+                  latest ? "问「刚才第二个怎么样了」或「生成交班稿」…" : "选择一个个例，或问未来一小时的回波会怎么变…"}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -387,7 +392,7 @@ export default function Chat() {
                 <div className="quick-actions">
                   {mode === "live" && <button type="button" onClick={() => void send("未来一小时可能有降雨吗？")} disabled={busy}>未来一小时会下雨吗？</button>}
                   {mode === "replay" && <>
-                    <button type="button" onClick={() => void send("未来一小时的回波会怎么变？")} disabled={busy}>未来一小时的回波</button>
+                    <button type="button" onClick={() => void send("未来半小时优先复核哪两个区域？")} disabled={busy}>优先复核清单</button>
                     <button type="button" onClick={() => void send("有哪些可用个例？")} disabled={busy}>查看可用个例</button>
                     {latest && <button type="button" onClick={() => void send("推进一帧")} disabled={busy}>推进一帧 <span aria-hidden="true">→</span></button>}
                   </>}

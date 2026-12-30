@@ -29,6 +29,14 @@ class Intent(BaseModel):
     ambiguous_case: bool = False
 
 
+class DutyPlan(BaseModel):
+    operation: Literal["rank", "inspect", "draft", "other"]
+    minutes: int | None = Field(default=None, ge=1, le=1440)
+    limit: int | None = Field(default=None, ge=1, le=9)
+    zone: str | None = Field(default=None, pattern="^[ABC][123]$")
+    position: int | None = Field(default=None, ge=1, le=9)
+
+
 class EvidenceSelection(BaseModel):
     evidence_ids: list[str] = Field(max_length=4)
     review: Literal["next_frame", "affected_grid", "aligned_forecast"]
@@ -214,6 +222,22 @@ class Analyst:
         if not selection.evidence_ids or any(key not in facts for key in selection.evidence_ids):
             return None
         return selection
+
+    def plan_duty(self, text, state):
+        plan = self._call("plan_duty", DutyPlan,
+            "交通防汛模拟值班。识别调整复核名额或时段(rank)、追问某区或清单名次(inspect)、"
+            "交班草稿(draft)。只提取明确参数，其他请求用 other。禁止推进观测或修改记录。",
+            {"message": text, "current": {k: state[k] for k in ("minutes", "k", "selected")}})
+        if not plan or plan.operation == "other":
+            return None
+        zone = plan.zone
+        if plan.position:
+            if plan.position > len(state["selected"]):
+                return {"error": "该名次没有入选对象。请指定一个网格。"}
+            zone = state["selected"][plan.position - 1]
+        return {"k": plan.limit or state["k"], "minutes": plan.minutes or state["minutes"],
+                "focus": zone, "draft": plan.operation == "draft", "mark": None,
+                "note": "", "target": None, "confirm": False}
 
     def interpret_weather(self, text, pending=None):
         fallback = local_weather_intent(text, pending)
