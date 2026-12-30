@@ -2,7 +2,9 @@
 
 项目的核心是用两套自研模型回答未来一小时的雷达回波研判问题。现有历史回放模拟观测逐帧到达，由远程服务器调用与个例匹配的雷达模型做滚动外推。项目也可通过中文对话查和风天气、比较户外出发时段。FastAPI 和 LangGraph 负责会话与任务调度。
 
-项目概览见 [项目简介](INTRODUCTION.md)，目标用户和论文验证方案见 [天气 Agent 设计](docs/weather-agent.md)。
+现有版本见 [项目简介](INTRODUCTION.md) 和 [天气 Agent 设计](docs/weather-agent.md)。
+
+**第五章重构提案（待评审，尚未实现）** 围绕交通防汛模拟值班，研究如何用两套雷达模型生成、更新和核查重点复核清单。详见 [产品需求与工作台设计](docs/chapter-5-product.md) 和 [第五章写作与实验方案](docs/chapter-5-evaluation.md)。
 
 ## 本地启动
 
