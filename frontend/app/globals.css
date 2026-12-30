@@ -50,9 +50,6 @@ button:focus-visible, summary:focus-visible, textarea:focus-visible { outline: 2
 }
 .new-chat span { color: var(--blue); font-size: 18px; line-height: 1; }
 .new-chat:hover:not(:disabled) { border-color: #7ba1e8; background: #f9fbff; }
-.mode-switch { display: flex; gap: 4px; padding: 3px; background: #e9eef7; border-radius: 8px; }
-.mode-switch button { flex: 1; border: 0; background: transparent; color: var(--muted); padding: 5px 3px; border-radius: 6px; font-size: 12px; }
-.mode-switch button[aria-pressed="true"] { background: white; color: var(--blue-deep); box-shadow: 0 1px 3px #15366818; }
 .history { display: grid; align-content: start; gap: 4px; overflow-y: auto; scrollbar-width: thin; }
 .history h2 { margin: 0 0 5px 8px; font-size: 11px; font-weight: 650; color: var(--quiet); }
 .history button {
@@ -117,16 +114,6 @@ button:focus-visible, summary:focus-visible, textarea:focus-visible { outline: 2
   transition: border .15s, background .15s, box-shadow .15s;
 }
 .scenario:hover:not(:disabled) { background: #fafcff; border-color: #a9bfe8; box-shadow: 0 4px 14px #20447c0a; }
-.scenario-icon { display: grid; place-items: center; width: 37px; height: 37px; flex: none; color: var(--blue); background: #eaf1ff; border-radius: 11px; }
-.scenario-icon i { width: 17px; height: 13px; border-radius: 3px; border: 1px solid currentColor; }
-.scenario-icon-0 i { background: linear-gradient(150deg, transparent 46%, currentColor 47% 52%, transparent 53%); }
-.scenario-icon-1 { color: #176c65; background: #e7f5f3; }
-.scenario-icon-1 i { box-shadow: 2px 2px 0 -1px #e7f5f3, 3px 3px 0 -1px currentColor; }
-.scenario-copy { display: grid; gap: 2px; min-width: 0; }
-.scenario-copy strong { font-size: 14px; }
-.scenario-copy span { color: var(--quiet); font-size: 12px; }
-.scenario-copy small { font-size: 11px; color: var(--muted); margin-top: 2px; }
-.scenario-arrow { margin-left: auto; color: var(--blue); font-size: 17px; }
 
 .turns { width: min(var(--content), calc(100% - 48px)); margin: 0 auto; }
 .turn { display: grid; grid-template-columns:minmax(0,1fr); gap: 24px; margin: 30px 0 36px; }
@@ -462,3 +449,4 @@ button:focus-visible, summary:focus-visible, textarea:focus-visible { outline: 2
 .chat-dialog .remove {margin-right:auto;background:#fff3f4}
 .chat-dialog .danger {background:#b02236;color:white}
 .chat-dialog button:disabled {opacity:.5}
+.scope button {background:none;border:0;color:var(--blue);font-size:13px}
