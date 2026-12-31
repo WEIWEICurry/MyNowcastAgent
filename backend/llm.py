@@ -37,6 +37,10 @@ class DutyPlan(BaseModel):
     position: int | None = Field(default=None, ge=1, le=9)
 
 
+class BusinessIntent(BaseModel):
+    tool: Literal["风险事件","历史预报","雷达资料","路网清单","模型状态","业务交班","其他"]
+
+
 class EvidenceSelection(BaseModel):
     evidence_ids: list[str] = Field(max_length=4)
     review: Literal["next_frame", "affected_grid", "aligned_forecast"]
@@ -222,6 +226,13 @@ class Analyst:
         if not selection.evidence_ids or any(key not in facts for key in selection.evidence_ids):
             return None
         return selection
+
+    def business_intent(self, text):
+        result = self._call("business_lookup", BusinessIntent,
+            "仅识别已存业务记录的只读查询。区分风险事件、历史预报任务、雷达资料完整性、路网清单、"
+            "模型可用状态和跨任务业务交班。新起报、当前回波分析、推进、修改操作都选其他。",
+            {"question":text})
+        return result.tool if result else "其他"
 
     def plan_duty(self, text, state):
         plan = self._call("plan_duty", DutyPlan,

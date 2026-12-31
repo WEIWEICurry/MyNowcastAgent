@@ -41,6 +41,7 @@ def create_user(store, name, password, *, first=False, legacy=()):
             raise ValueError("账号已存在。")
         db.execute("INSERT INTO operators(name,salt,digest) VALUES (?,?,?)", (name,salt,digest))
         if not exists:
+            db.execute("UPDATE operators SET admin=1 WHERE name=?", (name,))
             db.executemany("UPDATE conversations SET owner=? WHERE id=? AND owner IS NULL",
                            [(name, chat.hex) for chat in legacy])
 
@@ -53,7 +54,7 @@ def current(request: Request):
     token = request.cookies.get(COOKIE)
     if token:
         with request.app.state.store.connect() as db:
-            row = db.execute("SELECT name FROM sessions WHERE id=? AND expires>?", (key(token),time())).fetchone()
+            row = db.execute("SELECT name FROM sessions JOIN operators USING(name) WHERE id=? AND expires>? AND enabled=1", (key(token),time())).fetchone()
             if row:
                 return row["name"]
     raise HTTPException(401, "请登录后继续。")
@@ -96,7 +97,7 @@ def login(data: Credentials, request: Request, response: Response):
         if db.execute("SELECT count(*) FROM login_attempts").fetchone()[0] >= 10:
             raise HTTPException(429, "尝试次数过多，请一分钟后再试。")
         attempt = db.execute("INSERT INTO login_attempts(stamp) VALUES (?)", (now,)).lastrowid
-        row = db.execute("SELECT salt,digest FROM operators WHERE name=?", (name,)).fetchone()
+        row = db.execute("SELECT salt,digest FROM operators WHERE name=? AND enabled=1", (name,)).fetchone()
     digest = derive(password[:129], row["salt"] if row else bytes(16))
     if not row or not secrets.compare_digest(digest, row["digest"]):
         raise HTTPException(401, "账号或密码不正确。")
@@ -105,6 +106,9 @@ def login(data: Credentials, request: Request, response: Response):
         db.execute("DELETE FROM login_attempts WHERE id=?", (attempt,))
         db.execute("DELETE FROM sessions WHERE expires<=? OR id=?", (now,key(request.cookies.get(COOKIE,""))))
         db.execute("INSERT INTO sessions VALUES (?,?,?)", (key(token),name,now+LIFETIME))
+    ops=request.app.state.ops
+    with ops.engine.begin() as db:
+        ops.log(db,name,"登录")
     response.set_cookie(COOKIE, token, max_age=LIFETIME, httponly=True, samesite="strict",
                         secure=request.url.scheme=="https", path="/api")
     return {"username":name,"setup":False}

@@ -96,6 +96,7 @@ def display_names(event):
 
 class Agent:
     def __init__(self, store, settings, analyst, transport, checkpointer, weather):
+        self.ops = None
         self.store = store
         self.settings = settings
         self.analyst = analyst
@@ -206,6 +207,13 @@ class Agent:
 
     def route(self, state):
         if state["intent"]["action"] == "beijing":
+            if self.ops:
+                try:
+                    reply = self.ops.answer(state["turn"],self.analyst)
+                except RemoteUnavailable:
+                    reply = "远程业务查询暂不可用，请稍后重试。"
+                if reply:
+                    return {"outcome":{"reply":reply}}
             return {"outcome":beijing.plan(state["turn"]["text"],state["context"],self.settings,self.analyst)}
         if state["intent"]["action"] == "live_weather":
             return self.respond_to_weather(state)
@@ -382,7 +390,7 @@ class Agent:
             observations[str(result.cutoff)] = evidence["facts"]["observed"].replace("最新观测是", "实况为")
         question = work.get("question")
         updated = {
-            "job_id": state["turn"]["id"], "case_id": result.case_id, "model": result.model,
+            "job_id": work.get("source",state["turn"]["id"]), "case_id": result.case_id, "model": result.model,
             "cutoff": result.cutoff, "result": result.model_dump(), "assessment": evidence,
             "observations": observations,
         }
@@ -413,7 +421,7 @@ class Agent:
             "context": updated, **answer,
             "details": {
                 "risk_status": evidence["status"], "rule_version": evidence["rule_version"],
-                "job_id": state["turn"]["id"], "case_id": result.case_id, "cutoff": result.cutoff,
+                "job_id": work.get("source",state["turn"]["id"]), "case_id": result.case_id, "cutoff": result.cutoff,
                 "model": result.model, "version": result.version, "elapsed_seconds": result.elapsed_seconds,
             },
         }}
@@ -447,7 +455,23 @@ class Agent:
             if work["model"] in ARCHIVED_MODELS:
                 self.store.finish(turn, ARCHIVED_REPLAY, failed=True)
                 return
+            if self.ops and work["case_id"]==beijing.CASE:
+                source = self.ops.reuse(turn,work)
+                if source:
+                    self.store.progress(turn,"cached",{**work,"source":source},"cached","同模型同起报时间，复用已有任务 "+source)
+                    return
             response = self._invoke(turn, "submit")
+        elif phase=="cached":
+            response = self.transport.status(work["source"])
+            if response.get("job_id")!=work["source"]:
+                raise ValueError("unexpected source")
+            if response["status"] in ("failed","missing"):
+                self.store.finish(turn,"来源任务不可用，请重新起报。",failed=True)
+                return
+            if response["status"]!="succeeded":
+                self.store.progress(turn,"cached",work,"cached",delay=2)
+                return
+            response["job_id"]=turn["id"]
         else:
             response = self.transport.status(turn["id"])
         if response.get("job_id") != turn["id"]:

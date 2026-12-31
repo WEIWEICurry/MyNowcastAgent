@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import "./workbench.css";
+import "./operations.css";
 
 export const metadata: Metadata = {
   title: "短临降水研判工作台",

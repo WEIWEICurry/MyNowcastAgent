@@ -1,0 +1,26 @@
+import {request} from "./access";
+import type {Beijing} from "./beijing";
+
+export type Rule={kind:string;enabled:boolean;coord:string;radius:number;fraction:number;duration:number;partial:boolean};
+export type Job={job:string;hasChat:boolean;label:string;model:string;chat:string;issue:string;cutoff:number;created:number;elapsed?:number;version:string;status:string;threshold:number};
+export type Row=Beijing["rows"][number]&{rule:Rule};
+export type Result={times:string[];model:string;images:string[];rows:Row[];findings:string[]};
+export type Risk={id:string;place:string;job:string;state:number;severity:number;created:number;evidence:Row&{start:string;end:string;issue:string;threshold:number;model:string;version:string}};
+export type Model={label:string;key:string;history:number;version:string};
+export type Board={admin:boolean;jobs:Job[];objects:Record<string,Rule>;risks:Risk[];models:Model[]};
+export type Log={actor:string;action:string;subject:string;note:string;created:number};
+export type Day={date:string;count:number;first:number;last:number;missing:number;slots:number[];gaps:number[]};
+export type Inventory={days:Day[];scanned:number};
+export type Preview={minute:number;date:string;product:string;image:string;valid:number;low:number;high:number;values:string;available:string[]};
+export const states=["待核实","已查看","已复核","已归档"];
+export const levels=["","关注","较高","高"];
+export const pages=["综合态势","智能研判","雷达监测","短临预报","风险预警","雷达数据","交通路网","历史预报","模型管理","用户管理","操作日志"];
+export const kind=(s:string)=>s==="area"?"行政区":s==="road"?"高速路段":"桥梁";
+export const pct=(v:number|null)=>v==null?"缺测":(100*v).toFixed(2)+"%";
+export const clock=(m:number)=>[Math.floor(m/60),m%60].map(x=>String(x).padStart(2,"0")).join(":");
+export const stamp=(t:number)=>new Date(t*1000).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false});
+export const api=<T,>(path:string,body?:unknown)=>request<T>("/api/ops/"+path,body===undefined?{}:{method:"POST",body:JSON.stringify(body)});
+export const pending=(j:Job)=>["执行中","重连中"].includes(j.status);
+export const address=(r:Rule)=>r.kind==="bridge"?r.coord:"";
+export type Nav={go:(i:number)=>void;chat:(id?:string)=>void};
+export type Edit={mutate:(path:string,body:unknown)=>Promise<boolean>;saving:boolean};

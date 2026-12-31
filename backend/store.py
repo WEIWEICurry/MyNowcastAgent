@@ -29,6 +29,9 @@ class Store:
         with self.connect() as db:
             db.executescript("""
                 PRAGMA journal_mode=WAL;
+                CREATE TABLE IF NOT EXISTS forecast_queue (
+                    job TEXT PRIMARY KEY, owner TEXT NOT NULL, payload TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS operators (
                     name TEXT PRIMARY KEY, salt BLOB NOT NULL, digest BLOB NOT NULL
                 );
@@ -59,6 +62,18 @@ class Store:
 
             if "owner" not in {r["name"] for r in db.execute("PRAGMA table_info(conversations)")}:
                 db.execute("ALTER TABLE conversations ADD COLUMN owner TEXT REFERENCES operators(name)")
+
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(operators)")}
+            if "admin" not in columns:
+                db.execute("ALTER TABLE operators ADD COLUMN admin INTEGER NOT NULL DEFAULT 0")
+                db.execute("UPDATE operators SET admin=1 WHERE rowid=(SELECT min(rowid) FROM operators)")
+            if "enabled" not in columns:
+                db.execute("ALTER TABLE operators ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+
+    def owner(self, chat):
+        with self.connect() as db:
+            row = db.execute("SELECT owner FROM conversations WHERE id=?", (chat,)).fetchone()
+            return row[0] if row else None
 
     def history(self, owner):
         with self.connect() as db:
@@ -189,5 +204,12 @@ class Store:
                     "UPDATE conversations SET context = ? WHERE id = ?",
                     (encode(context), turn["conversation"]),
                 )
+            if context and context.get("mode")=="beijing" and metadata.get("job_id") and not turn["work"].get("source"):
+                owner = db.execute("SELECT owner FROM conversations WHERE id=?", (turn["conversation"],)).fetchone()
+                if owner and owner[0]:
+                    payload = dict(result=context["result"], findings=metadata.get("duty",{}).get("findings",[]),
+                                   chat=turn["conversation"], created=turn["created"])
+                    db.execute("INSERT OR IGNORE INTO forecast_queue VALUES (?,?,?)",
+                               (turn["id"],owner[0],encode(payload)))
             db.execute("UPDATE turns SET phase = 'done' WHERE id = ?", (turn["id"],))
             self._event(db, turn["conversation"], turn["id"], "assistant", {"text": message, **metadata})

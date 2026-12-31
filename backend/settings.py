@@ -20,11 +20,13 @@ class Settings:
     duration: int = 2
     qweather_host: str = ""
     qweather_key: str = ""
+    ops_url: str = ""
 
     @classmethod
     def from_env(cls):
         load_dotenv(Path(__file__).resolve().parents[1] / ".env")
         return cls(
+            ops_url=os.getenv("NOWCAST_OPS_URL",""),
             state_dir=Path(os.getenv("NOWCAST_STATE_DIR", ".state")),
             ssh_host=os.getenv("NOWCAST_SSH_HOST") or None,
             worker_path=os.getenv("NOWCAST_WORKER_PATH") or None,

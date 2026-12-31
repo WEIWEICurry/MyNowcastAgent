@@ -9,3 +9,5 @@ uvicorn>=0.34,<1
 # Beijing geographic evidence
 numpy>=1.24,<3
 shapely>=2,<3
+SQLAlchemy>=2,<3
+PyMySQL[rsa]>=1.1,<2

@@ -11,7 +11,8 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from pydantic import BaseModel, Field, field_validator
 
 from .agent import Agent
-from . import access
+from . import access, business
+from .operations import Operations
 from .llm import Analyst
 from .remote import SshTransport
 from .settings import Settings
@@ -58,6 +59,7 @@ def create_app(settings=None, transport=None, analyst=None, weather=None):
             while not stopping.is_set():
                 try:
                     await asyncio.to_thread(engine.cycle)
+                    await asyncio.to_thread(engine.ops.flush)
                 except Exception:
                     log.exception("Task worker loop failed")
                 try:
@@ -74,6 +76,7 @@ def create_app(settings=None, transport=None, analyst=None, weather=None):
             weather_service = weather or WeatherService(provider)
             app.state.weather = weather_service
             engine = Agent(store, settings, analyst or Analyst(settings), transport or SshTransport(settings), saver, weather_service)
+            engine.ops = app.state.ops = Operations(store,settings,engine.transport)
             app.state.agent = engine
             process = asyncio.create_task(work(engine))
             try:
@@ -81,10 +84,12 @@ def create_app(settings=None, transport=None, analyst=None, weather=None):
             finally:
                 stopping.set()
                 await process
+                engine.ops.engine.dispose()
 
     app = FastAPI(title="雷达回波短临风险研判 Agent", lifespan=lifespan)
 
     app.include_router(access.router)
+    app.include_router(business.router)
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
