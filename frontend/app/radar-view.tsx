@@ -3,11 +3,11 @@ import { useEffect, useRef, useState } from "react";
 
 const colors = ["#0a1b30","#133558","#1e578b","#287dca","#34b5e4","#36dfcc","#22c487","#77db67","#bfdf59","#ffe474","#ffb54d","#fb783b","#ee444b","#c52462","#be68df","#f4baff"];
 const palette = colors.map(c=>parseInt(c.slice(1),16));
-const reflectivity = ["#3015ed","#467eef","#37affd","#00e2ed","#60f555","#00ca00","#008700","#ffef00","#e7be00","#ff9300","#fc180c","#ce1006","#a61108","#ed12de","#9300b2","#b292ee"];
+export const reflectivity = ["#3015ed","#467eef","#37affd","#00e2ed","#60f555","#00ca00","#008700","#ffef00","#e7be00","#ff9300","#fc180c","#ce1006","#a61108","#ed12de","#9300b2","#b292ee"];
 const radarPalette = reflectivity.map(c=>parseInt(c.slice(1),16));
 const dimension = (image:string) => image.startsWith("z:") ? Number(image.split(":",2)[1]) : 36;
 
-async function decode(image:string) {
+export async function decode(image:string) {
   const raw = Uint8Array.from(atob(image.split(":").at(-1)!), c=>c.charCodeAt(0));
   if (!image.startsWith("z:")) return raw;
   const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate"));
@@ -15,9 +15,9 @@ async function decode(image:string) {
 }
 
 type ViewProps = {
-  beijing?:Beijing; choose:(v:string)=>void; roads:boolean; location?:string; image:string; focus:string; select:(name:string)=>void; caption:string; grid:boolean;
+  areas?:boolean; low?:number; beijing?:Beijing; choose:(v:string)=>void; roads:boolean; location?:string; image:string; focus:string; select:(name:string)=>void; caption:string; grid:boolean;
 };
-function Radar({beijing,choose,roads,location,image,focus,select,caption,grid}:ViewProps) {
+export function Radar({areas,low,beijing,choose,roads,location,image,focus,select,caption,grid}:ViewProps) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [failed,setFailed] = useState(false);
   const size = dimension(image);
@@ -34,17 +34,17 @@ function Radar({beijing,choose,roads,location,image,focus,select,caption,grid}:V
       const frame = ctx.createImageData(size,size);
       bytes.forEach((v,i)=>{
         const rgb = v===0 ? 0x8696a6 : (beijing?radarPalette:palette)[Math.min(15,Math.floor((v-1)*16/254))];
-        frame.data.set([rgb>>16,(rgb>>8)&255,rgb&255,beijing?(v===0?77:v===1?0:223):255],i*4);
+        frame.data.set([rgb>>16,(rgb>>8)&255,rgb&255,beijing?(v===0?77:v===1&&!low?0:223):255],i*4);
       });
       ctx.putImageData(frame,0,0);
     }).catch(()=>{if(!cancelled) setFailed(true);});
     return ()=>{cancelled=true;};
-  },[image,size,beijing]);
+  },[image,size,beijing,low]);
   return <div className="radar-layer">
     <div className="radar-caption"><b>{caption}</b><span>{size===36?"旧版块峰值":size+" × "+size}</span></div>
     <div className={"duty-map"+(grid?"":" plain-map")} style={{gridTemplateColumns:tracks,gridTemplateRows:tracks}}>
       <canvas ref={ref} width={size} height={size} aria-label={caption+" · 回波图"}/>
-      {beijing && <Overlay name={location??""} roads={roads} choose={choose} split={beijing.rows.some(r=>r.name==="G45 大兴段")}/>}
+      {beijing && <Overlay areas={areas} name={location??""} roads={roads} choose={choose} split={!beijing.rows.length||beijing.rows.some(r=>r.name==="G45 大兴段")}/>}
       {Array.from({length:9},(_,i)=>{
         const name="ABC"[Math.floor(i/3)]+(1+i%3);
         return <button key={name} aria-pressed={name===focus} onClick={()=>select(name)}

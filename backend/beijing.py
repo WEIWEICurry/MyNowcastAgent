@@ -37,13 +37,13 @@ def locate(text):
 
 
 @lru_cache(maxsize=128)
-def region(name, size):
+def region(name, size, radius=2):
     obj = FEATURES.get(name)
     geom = shape(obj["geometry"]) if obj else Point(*map(float,name.split(",")))
     if not obj or obj["kind"] == "road":
         # Local equirectangular approximation in km near 40 N.
         km = affinity.scale(geom,85,111,origin=(0,0))
-        geom = affinity.scale(km.buffer(2),1/85,1/111,origin=(0,0))
+        geom = affinity.scale(km.buffer(radius),1/85,1/111,origin=(0,0))
     x = 115.4+(np.arange(size)+.5)*2.2/size
     y = 41.1-(np.arange(size)+.5)*1.7/size
     return contains_xy(geom,x[None,:],y[:,None])
@@ -64,16 +64,17 @@ def maps(frame):
     return layers
 
 
-def geography(result, n, name, settings, previous=None):
+def geography(result, n, name, settings, previous=None, objects=None):
     frames = [maps(f) for f in result["grid"][:n+1]]
     prior = [maps(f) for f in previous["grid"][1:n+2]] if previous else []
     size = frames[0].shape[-1]
     rows = []
-    names = list(FEATURES)
+    names = list(objects if objects is not None else FEATURES)
     if name and name not in names:
         names.append(name)
     for key in names:
-        mask = region(key,size)
+        config = (objects or {}).get(key,{})
+        mask = region(config.get("coord",key),size,config.get("radius",2))
         count = int(mask.sum())
         rates, fractions = [], []
         for valid,high in frames:
@@ -88,9 +89,9 @@ def geography(result, n, name, settings, previous=None):
             changes.append(dict(old=int((common & old_high).sum())/total,
                                 new=int((common & high).sum())/total)
                            if total and total >= .8*count else None)
-        runs = duty.spans(rates[1:],settings.area_fraction,settings.duration)
+        runs = duty.spans(rates[1:],config.get("fraction",settings.area_fraction),config.get("duration",settings.duration))
         meta = FEATURES.get(key,{})
-        rows.append(dict(name=key,kind=meta.get("kind","point"),partial=meta.get("partial",False),
+        rows.append(dict(name=key,kind=config.get("kind",meta.get("kind","point")),partial=meta.get("partial",False),
                          changes=changes,runs=runs,rates=rates,valid=fractions,
                          peak=max((x for x in rates[1:] if x is not None),default=None)))
     rows.sort(key=lambda r:(r["runs"][0][0] if r["runs"] else 100,-(r["peak"] or 0),r["name"]))

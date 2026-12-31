@@ -1,0 +1,89 @@
+.nav-scroll {flex:1;min-height:0;overflow:auto;scrollbar-width:thin}
+.op-nav small {display:block;padding:16px 12px 5px;color:#718997;font-size:11px;letter-spacing:1.5px}
+.op-nav button {display:flex;align-items:center;gap:12px;background:none;width:100%;border:0;padding:10px 13px;color:#425f70;border-radius:8px;font-size:14px}
+.op-nav button:hover,.op-nav button[aria-current] {background:#e5f4f1;color:#006c61}
+.op-nav button[aria-current] {font-weight:650}
+.nav-scroll .new-chat {width:100%;margin:22px 0 16px}
+.op-main {display:grid;min-height:0;min-width:0;grid-template-rows:61px minmax(0,1fr);grid-template-columns:minmax(0,1fr);background:#f3f7f8;height:100dvh}
+.op-content {overflow:auto;padding:22px;scrollbar-width:thin}
+.op-wrap {display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:16px;margin:auto;max-width:1480px;color:#153346;font-size:14px}
+.op-wrap section,.op-metrics button {background:white;padding:18px;border:1px solid #dce6ea;border-radius:13px;box-shadow:0 2px 6px #18354705;min-width:0}
+.op-wrap h2 {font-size:17px;margin:0;letter-spacing:.02em}
+.op-wrap h3 {font-size:15px;margin:20px 0 8px}
+.op-wrap p {color:#516c7d;line-height:1.8;margin:12px 0}
+.op-wrap small,.op-wrap footer {display:block;color:#647d8b;font-size:12px}
+.op-wrap footer {text-align:center}
+.op-wrap a {color:inherit}
+.op-wrap button,.op-wrap select,.op-wrap input:not([type=checkbox]) {background:#fff;border:1px solid #d5e2e7;color:#214655;border-radius:7px;padding:7px 11px;font:inherit;font-size:13px;max-width:100%;min-width:0}
+.op-wrap button:hover:not(:disabled),.op-wrap button[aria-pressed=true] {background:#e6f6f2;color:#006b60;border-color:#82c8bc}
+.op-wrap button.primary {background:#00776c;color:white;border-color:#00776c;padding:9px 17px}
+.op-wrap button.primary:hover:not(:disabled) {background:#045b55;color:white}
+.op-wrap button:disabled {opacity:.45}
+.op-wrap input[type=checkbox] {accent-color:#00776c}
+.op-wrap label {display:flex;align-items:center;gap:9px;margin:12px 0}
+.op-wrap fieldset {border:none;margin:0 0 16px;padding:0}
+.op-wrap section>label,.op-wrap fieldset label:not(:has(input[type=checkbox])) {justify-content:space-between}
+.op-wrap fieldset input[type=number] {width:96px}
+.op-wrap [role=alert],.op-wrap .op-note {background:#fff6dd;padding:12px 16px;border-radius:9px;color:#83520b}
+.op-line,.op-times {display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:space-between}
+.op-line label {margin:0}
+.op-line+small,.op-line+.op-line {margin-top:12px}
+.op-line span button+button {margin-left:4px}
+.op-line input[type=range] {flex:1;accent-color:#04756a}
+.op-times {gap:4px}
+.op-times button {padding:6px 8px}
+.op-wrap .op-metrics,.op-pair,.op-split,.op-stack {display:grid;gap:16px;align-items:start;grid-template-columns:repeat(2,minmax(0,1fr))}
+.op-wrap .op-metrics {grid-template-columns:repeat(4,minmax(0,1fr))}
+.op-wrap .op-metrics button {display:grid;gap:5px;padding:14px 18px;text-align:left;border-radius:12px}
+.op-metrics strong {font-size:28px;font-weight:650;color:#142f41;font-variant-numeric:tabular-nums}
+.op-metrics button:nth-child(3) strong {color:#b26426}
+.op-metrics button:nth-child(4) strong {color:#08756a}
+.op-split {grid-template-columns:minmax(0,1.65fr) minmax(300px,1fr)}
+.op-split.reverse {grid-template-columns:minmax(300px,1fr) minmax(0,1.6fr)}
+.op-stack {grid-template-columns:minmax(0,1fr)}
+.op-pair>section:only-child {grid-column:1/-1}
+.op-wrap .op-field {max-width:665px;margin:auto}
+.op-field .radar-layer {max-width:none}
+.op-field .radar-caption {color:#587584}
+.op-field .duty-map {cursor:crosshair}
+.op-key {display:flex;align-items:center;gap:0;font-size:10px;margin:12px 0 6px}
+.op-key span {flex:1;border-top:8px solid;text-align:left;padding-top:2px}
+.op-placeholder {min-height:250px;display:grid;place-items:center;background:#eaf1f3;color:#507286}
+.op-wrap .op-risk {display:grid;grid-template-columns:46px 1fr auto;align-items:center;text-align:left;gap:9px;width:100%;border:none;border-bottom:1px solid var(--line);border-radius:0;padding:13px 3px}
+.op-risk small {margin-top:4px}
+.op-risk .level {text-align:center;padding:4px;border-radius:6px;font-size:12px;color:#146d79;background:#e6f3f4}
+.op-risk .level2 {color:#9b5b13;background:#fff3d8}
+.op-risk .level3 {color:#ab4123;background:#ffe9df}
+.op-scroll {max-height:71vh;overflow:auto;scrollbar-width:thin}
+.op-table {overflow:auto;max-height:68vh;margin-top:14px}
+.op-table table {width:100%;border-collapse:collapse;text-align:left;font-size:13px}
+.op-table th,.op-table td {padding:11px 13px;border-bottom:1px solid #e7eef1;white-space:nowrap}
+.op-table th {position:sticky;top:0;background:#edf4f5;color:#536c7b;font-weight:550}
+.op-table tr:hover {background:#f8fcfc}
+.op-table td:last-child {max-width:360px;white-space:normal;overflow-wrap:anywhere}
+.op-model {border-top:1px solid var(--line);margin-top:18px;padding:14px 0}
+.op-model h3 {margin-top:0}
+.op-network {position:relative;aspect-ratio:1;margin:16px auto;max-width:720px;background:url(/beijing-relief.webp) center/cover;border:1px solid #b8cbd1}
+.op-trend {border-top:1px solid var(--line);margin-top:15px;padding-top:13px}
+.op-trend>div:nth-child(2) {height:70px;display:flex;gap:4px;margin:14px 0 28px}
+.op-trend button {position:relative;flex:1;background:#f3f7f8;padding:0;border:none;border-radius:3px}
+.op-trend i {position:absolute;bottom:0;left:12%;width:76%;border-radius:3px 3px 0 0}
+.op-trend button small {position:absolute;top:100%;width:100%;text-align:center;font-size:10px}
+@media(max-width:1120px){
+ .op-split,.op-split.reverse,.op-pair {grid-template-columns:minmax(0,1fr)}
+ .op-wrap .op-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:680px){
+ .op-main {grid-template-rows:54px minmax(0,1fr)}
+ .op-content {padding:12px}
+ .op-wrap,.op-wrap .op-metrics,.op-split,.op-stack,.op-pair {gap:10px}
+ .op-wrap section,.op-wrap .op-metrics button {padding:12px}
+ .op-metrics strong {font-size:22px}
+ .op-wrap .op-line {gap:6px}
+ .op-main .toolbar-context strong {font-size:10px}
+ .op-wrap button {padding:6px 8px}
+ .op-field .op-line {font-size:12px}
+ .op-scroll {max-height:38vh}
+ .op-trend button {padding:0}
+ .op-wrap .op-times button {font-size:11px;padding:5px}
+}

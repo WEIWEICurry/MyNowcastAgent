@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import {Access,request} from "./access";
+import {Console,Navigation,useBoard} from "./console";
 import DutyCard, { type Duty } from "./duty-card";
 import ForecastCard, { type StructuredForecast } from "./forecast-card";
 import WeatherCard, { type WeatherResult } from "./weather-card";
@@ -142,6 +143,15 @@ export default function Page() {
 
 function Chat({user,exit}:{user:string;exit:()=>void}) {
   const activeKey = "nowcast-active:"+user;
+  const [page,openPage]=useState(0);
+  const dashboard=useBoard(page);
+  function go(n:number){
+    openPage(n);setShowHistory(false);setSpeed(0);
+    if(n===1)request<Conversation[]>("/api/conversations").then(setHistory).catch(e=>setError(e.message));
+  }
+  function openChat(id?:string){
+    go(1);select(id);
+  }
   const [session, setSession] = useState<string>();
   const dialog = useRef<HTMLDialogElement>(null);
   const [editing,setEditing] = useState<Conversation>();
@@ -178,7 +188,7 @@ function Chat({user,exit}:{user:string;exit:()=>void}) {
   }, [activeKey]);
 
   useEffect(() => {
-    if (!session) return;
+    if (!session || page!==1) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
@@ -224,7 +234,7 @@ function Chat({user,exit}:{user:string;exit:()=>void}) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [session]);
+  }, [session,page]);
 
   useEffect(() => {
     const container = scroll.current;
@@ -350,6 +360,9 @@ function Chat({user,exit}:{user:string;exit:()=>void}) {
       {showHistory && <button className="scrim" aria-label="关闭对话历史" onClick={() => setShowHistory(false)} />}
       <aside className={`sidebar ${showHistory ? "sidebar-open" : ""}`} aria-label="对话历史">
         <div className="brand"><RadarMark /><div><strong>Nowcast</strong><span>交通防汛研判系统</span></div></div>
+        <div className="nav-scroll">
+        <Navigation page={page} go={go} admin={!!dashboard.board?.admin}/>
+        {page===1&&<>
         <button className="new-chat" disabled={sending} onClick={() => select(undefined)}>
           <span aria-hidden="true">＋</span> 新建对话
         </button>
@@ -364,8 +377,9 @@ function Chat({user,exit}:{user:string;exit:()=>void}) {
               disabled={sending} onClick={()=>manage(entry)}>···</button>
           </div>)}
         </nav>}
+        </>}</div>
         <div className="operator"><span>{user.slice(0,1).toUpperCase()}</span>
-          <div><b>{user}</b><small>值班账号</small></div>
+          <div><b>{user}</b><small>{dashboard.board?.admin?"管理员":"值班员"}</small></div>
           <button type="button" onClick={exit} aria-label="退出登录" title="退出登录">退出</button>
         </div>
       </aside>
@@ -375,7 +389,7 @@ function Chat({user,exit}:{user:string;exit:()=>void}) {
           <h2 id="manage-title">{deleting?"删除此对话？":"管理对话"}</h2>
           {deleting ? <>
             <strong>{editing?.title}</strong>
-            <p>本地消息、研判与交班记录将一并删除，无法撤销。远端推理文件保留。</p>
+            <p>本地消息、研判与交班记录将一并删除，无法撤销。业务预报、风险记录和远端推理文件保留。</p>
           </> : <label>对话名称
             <input autoFocus value={title} onFocus={e=>e.target.select()} onChange={e=>setTitle(e.target.value)}
               maxLength={80} required disabled={saving}/>
@@ -390,11 +404,11 @@ function Chat({user,exit}:{user:string;exit:()=>void}) {
           </div>
         </form>
       </dialog>
-      <main className="main">
+      {page!==1?<Console page={page} go={go} menu={()=>setShowHistory(true)} chat={openChat} {...dashboard}/>:<main className="main">
         <header className="toolbar">
           <div className="toolbar-title">
             <button className="menu-toggle" aria-label="打开对话历史" aria-expanded={showHistory} onClick={() => setShowHistory(true)}>☰</button>
-            <span>{selected?.title ?? "值班工作台"}</span>
+            <span>{selected?.title ?? "智能研判"}</span>
           </div>
           <div className="toolbar-context">
             {(bj||speed>0) && <select className="speed" value={speed} aria-label="模拟时钟" onChange={e=>setSpeed(+e.target.value)}>
@@ -446,6 +460,7 @@ function Chat({user,exit}:{user:string;exit:()=>void}) {
                 <div className="quick-actions">
                     <button type="button" onClick={() => void send("未来半小时优先复核哪两个行政区？")} disabled={busy}>优先复核清单</button>
                     {bj&&<button type="button" onClick={()=>void send("哪些高速路段优先复核？")} disabled={busy}>高速路段</button>}
+                    {!latest&&<button type="button" onClick={()=>void send("目前有哪些待办风险事件？")} disabled={busy}>查询待办</button>}
                     <button type="button" onClick={() => void send("有哪些可用个例？")} disabled={busy}>查看模拟时间</button>
                     {latest && <button type="button" onClick={() => void send("推进一帧")} disabled={busy}>推进一帧 <span aria-hidden="true">→</span></button>}
                 </div>
@@ -456,7 +471,7 @@ function Chat({user,exit}:{user:string;exit:()=>void}) {
             </>}
           </div>
         </div>
-      </main>
+      </main>}
     </div>
   );
 }

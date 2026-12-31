@@ -37,7 +37,7 @@ const bridges: [string,string,number,number,number,number][] = [
   ["G45","密云桥",116.82761,40.34390,703,485],
 ];
 
-export function Overlay({name,roads,choose,split}:{name:string;roads:boolean;choose:(s:string)=>void;split:boolean}) {
+export function Overlay({name,roads,choose,split,areas=true}:{name:string;roads:boolean;choose:(s:string)=>void;split:boolean;areas?:boolean}) {
   const [features,setFeatures]=useState<Record<string,Feature>>({});
   const [error,setError]=useState(false);
   useEffect(()=>{
@@ -49,7 +49,7 @@ export function Overlay({name,roads,choose,split}:{name:string;roads:boolean;cho
   return <svg viewBox="0 0 1000 1000" className="bj-layer" aria-label="北京行政区与部分高速公路">
     {Object.entries(features).map(([key,f])=>{
       const road=f.kind==="road";
-      if(road&&!roads) return null;
+      if((road&&!roads)||(!road&&!areas)) return null;
       const selected=key===name||(!split&&key==="G45 大兴段"&&name==="G45 京承高速");
       const d=pathData(f.geometry.coordinates);
       return <g key={key}>
@@ -59,7 +59,7 @@ export function Overlay({name,roads,choose,split}:{name:string;roads:boolean;cho
       </g>;
     })}
     <g className="bj-text" fontSize="26" fill="#364958">
-      {districts.map(([label,x,y])=><text key={label} x={x} y={y} onClick={()=>choose(label+"区")} style={{cursor:"pointer",pointerEvents:"all",fontWeight:label+"区"===name?900:550}}
+      {areas&&districts.map(([label,x,y])=><text key={label} x={x} y={y} onClick={()=>choose(label+"区")} style={{cursor:"pointer",pointerEvents:"all",fontWeight:label+"区"===name?900:550}}
         fill={label+"区"===name?"#b43d0a":undefined}>{label}</text>)}
     </g>
     {roads&&bridges.map(([ref,label,lon,lat,x,y])=>{

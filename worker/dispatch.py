@@ -157,6 +157,16 @@ def main():
         response = submit(request)
     elif operation == "status" and re.fullmatch("[0-9a-f]{32}", request["job_id"]):
         response = get_status(JOBS / request["job_id"])
+    elif operation == "inventory":
+        from observations import inventory
+        response = {"days":inventory()}
+    elif operation == "preview":
+        from observations import PRODUCTS
+        date,minute,product = request["date"],request["minute"],request["product"]
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",date) or type(minute)!=int or not 0<=minute<1440 or product not in PRODUCTS:
+            raise ValueError("invalid preview")
+        args = [str(model_paths(beijing.DUAL)["python"]), "-B", str(ROOT/"observations.py"),date,str(minute),product]
+        response = json.loads(subprocess.check_output(args,timeout=12))
     elif operation == "health":
         gpu, timeout = gpu_settings()
         available = {}
