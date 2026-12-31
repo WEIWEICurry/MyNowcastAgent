@@ -6,6 +6,7 @@ import unittest
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from tests import login_operator
 import httpx
 from openai import OpenAI
 
@@ -184,6 +185,7 @@ class ReplayTests(unittest.TestCase):
             remote = TestTransport()
             config = settings(directory)
             with TestClient(create_app(config, remote)) as client:
+                login_operator(client)
                 conversation = client.post("/api/conversations").json()["conversation_id"]
                 wrong = self.turn(client, conversation, "用三变量回放 CIKM-001")
                 self.assertIn("不满足", self.wait_reply(client, conversation, wrong)["text"])
@@ -204,6 +206,7 @@ class ReplayTests(unittest.TestCase):
                 self.assertFalse(report["reused"])
 
             with TestClient(create_app(config, remote)) as client:
+                login_operator(client)
                 advanced = self.turn(client, conversation, "推进一帧")
                 reply = self.wait_reply(client, conversation, advanced)
                 self.assertEqual(reply["cutoff"], 6)
@@ -266,6 +269,7 @@ class ReplayTests(unittest.TestCase):
             remote = TestTransport()
             config = settings(directory)
             with TestClient(create_app(config, remote)) as client:
+                login_operator(client)
                 conversation = client.post("/api/conversations").json()["conversation_id"]
                 result = ForecastResult.model_validate(make_result("forecast_knmi_dbz", "KNMI-001", 6))
                 context = {"model": result.model, "case_id": result.case_id, "cutoff": result.cutoff,
@@ -285,6 +289,7 @@ class ReplayTests(unittest.TestCase):
             remote = TestTransport()
             remote.fail_once = True
             with TestClient(create_app(settings(directory), remote)) as client:
+                login_operator(client)
                 conversation = client.post("/api/conversations").json()["conversation_id"]
                 turn = self.turn(client, conversation, "开始回放 CIKM-001")
                 reply = self.wait_reply(client, conversation, turn)
@@ -298,6 +303,7 @@ class ReplayTests(unittest.TestCase):
             remote = TestTransport()
             config = settings(directory)
             with TestClient(create_app(config, remote)) as client:
+                login_operator(client)
                 chat = client.post("/api/conversations").json()["conversation_id"]
                 needs_case = self.turn(client, chat, "未来一小时可能有降雨吗？")
                 reply = self.wait_reply(client, chat, needs_case)["text"]
@@ -311,6 +317,7 @@ class ReplayTests(unittest.TestCase):
                 self.assertNotIn("CIKM-001", reply)
 
             with TestClient(create_app(config, remote)) as client:
+                login_operator(client)
                 chosen = self.turn(client, chat, "就用 216 号")
                 result = self.wait_reply(client, chat, chosen)
                 self.assertEqual(result["model"], "forecast_njucpol_dualpol")

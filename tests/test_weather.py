@@ -7,6 +7,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
+from tests import login_operator
 import httpx
 
 from backend.main import create_app
@@ -110,6 +111,7 @@ class WeatherTests(unittest.TestCase):
             settings = Settings(Path(directory), None, None, "", None, "")
             service = WeatherService(QWeather(upstream))
             with TestClient(create_app(settings, weather=service)) as client:
+                login_operator(client)
                 self.assertTrue(client.get("/api/health").json()["weather_configured"])
                 live = client.post("/api/conversations", json={"mode": "live"}).json()["conversation_id"]
                 self.assertIn("哪个城市", self.wait_turn(client, live, "未来一小时会下雨吗")["text"])
@@ -136,6 +138,7 @@ class WeatherTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             settings = Settings(Path(directory), None, None, "", None, "")
             with TestClient(create_app(settings)) as client:
+                login_operator(client)
                 live = client.post("/api/conversations", json={"mode": "live"}).json()["conversation_id"]
                 self.assertFalse(client.get("/api/health").json()["weather_configured"])
                 self.assertIn("暂未配置", self.wait_turn(client, live, "南京未来一小时会下雨吗")["text"])

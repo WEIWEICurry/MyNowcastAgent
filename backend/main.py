@@ -5,11 +5,13 @@ from typing import Literal
 from uuid import UUID
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, Request, FastAPI, HTTPException, Query
+from fastapi.responses import JSONResponse
 from langgraph.checkpoint.sqlite import SqliteSaver
 from pydantic import BaseModel, Field, field_validator
 
 from .agent import Agent
+from . import access
 from .llm import Analyst
 from .remote import SshTransport
 from .settings import Settings
@@ -82,17 +84,31 @@ def create_app(settings=None, transport=None, analyst=None, weather=None):
 
     app = FastAPI(title="雷达回波短临风险研判 Agent", lifespan=lifespan)
 
+    app.include_router(access.router)
+
+    @app.middleware("http")
+    async def protect(request: Request, call_next):
+        if request.method not in ("GET","HEAD","OPTIONS") and request.headers.get("x-nowcast") != "workbench":
+            return JSONResponse({"detail":"请求来源无效。"}, status_code=403)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/api/conversations")
+    def conversations(owner: str = Depends(access.current)):
+        return app.state.store.history(owner)
+
     @app.get("/api/health")
     def health():
         return {"status": "ready", "llm_configured": settings.llm_configured,
                 "weather_configured": app.state.weather.configured}
 
     @app.post("/api/conversations", status_code=201)
-    def create_conversation(conversation: CreateConversation | None = None):
+    def create_conversation(conversation: CreateConversation | None = None, owner: str = Depends(access.current)):
         mode = conversation.mode if conversation else "replay"
-        return {"conversation_id": app.state.store.create(mode)}
+        return {"conversation_id": app.state.store.create(mode,owner)}
 
-    @app.patch("/api/conversations/{conversation_id}")
+    @app.patch("/api/conversations/{conversation_id}", dependencies=[Depends(access.owned)])
     def rename(conversation_id: UUID, data: RenameConversation):
         try:
             app.state.store.rename(conversation_id.hex, data.title)
@@ -100,7 +116,7 @@ def create_app(settings=None, transport=None, analyst=None, weather=None):
             raise HTTPException(404, "会话不存在") from error
         return {"title": data.title}
 
-    @app.delete("/api/conversations/{conversation_id}")
+    @app.delete("/api/conversations/{conversation_id}", dependencies=[Depends(access.owned)])
     def delete(conversation_id: UUID):
         try:
             app.state.store.delete(conversation_id.hex)
@@ -110,7 +126,7 @@ def create_app(settings=None, transport=None, analyst=None, weather=None):
             raise HTTPException(409, "该对话仍有任务执行中，请完成后再删除。") from error
         return {"deleted": True}
 
-    @app.post("/api/conversations/{conversation_id}/messages", status_code=202)
+    @app.post("/api/conversations/{conversation_id}/messages", status_code=202, dependencies=[Depends(access.owned)])
     def message(conversation_id: UUID, message: Message):
         try:
             app.state.store.enqueue(conversation_id.hex, message.client_message_id.hex, message.text)
@@ -122,7 +138,7 @@ def create_app(settings=None, transport=None, analyst=None, weather=None):
             raise HTTPException(409, "该消息编号已用于另一条消息。") from error
         return {"turn_id": message.client_message_id.hex}
 
-    @app.get("/api/conversations/{conversation_id}/events")
+    @app.get("/api/conversations/{conversation_id}/events", dependencies=[Depends(access.owned)])
     def events(conversation_id: UUID, after: int = Query(0, ge=0)):
         try:
             packet = {"events": app.state.agent.events(conversation_id.hex, after)}

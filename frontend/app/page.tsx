@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
+import {Access,request} from "./access";
 import DutyCard, { type Duty } from "./duty-card";
 import ForecastCard, { type StructuredForecast } from "./forecast-card";
 import WeatherCard, { type WeatherResult } from "./weather-card";
@@ -29,11 +30,10 @@ type Conversation = { renamed?: boolean; id: string; title: string; mode?: Mode 
 type Turn = { id: string; question?: ChatEvent; steps: ChatEvent[]; answer?: ChatEvent };
 
 const scenarios = [
-  { name: "MS_DIMNet", model: "北京 BJXCN · 组合反射率", frames: "5 帧观测 → 10 帧外推 · 每帧 6 分钟" },
-  { name: "SARPolNet", model: "北京 BJXCN · 2 km 双偏振", frames: "10 帧观测 → 10 帧外推 · 每帧 6 分钟" },
+  { name: "MS_DIMNet", frames: "5 帧观测 → 10 帧外推 · 每帧 6 分钟" },
+  { name: "SARPolNet", frames: "10 帧观测 → 10 帧外推 · 每帧 6 分钟" },
 ];
-const activeKey = "nowcast-conversation";
-const historyKey = "nowcast-conversation-history";
+
 const untitled = "雷达回放对话";
 
 function turnGroups(events: ChatEvent[]): Turn[] {
@@ -48,29 +48,6 @@ function turnGroups(events: ChatEvent[]): Turn[] {
   return [...turns.values()];
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...options?.headers },
-    cache: "no-store",
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null);
-    const message = typeof payload?.detail === "string" ? payload.detail : "本地服务暂时不可用，请重试。";
-    throw Object.assign(new Error(message), { status: response.status });
-  }
-  return response.json();
-}
-
-function readHistory(): Conversation[] {
-  try {
-    const rows: unknown = JSON.parse(localStorage.getItem(historyKey) ?? "[]");
-    return Array.isArray(rows) ? rows.filter((row) => typeof row?.id === "string" && typeof row?.title === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
 function RadarMark({ className = "" }: { className?: string }) {
   return <span className={`radar-mark ${className}`} aria-hidden="true"><i /></span>;
 }
@@ -81,12 +58,11 @@ function Welcome({ onSend, disabled }: { onSend: (text: string) => void; disable
   const [limit,setLimit] = useState(2);
   return <div className="welcome duty-home">
     <div className="home-intro">
-      <small>北京交通防汛　 /　2025 年 7 月 5 日 · 历史演练</small>
-      <h1>短临降水研判工作台</h1>
-      <p>选择模拟起报时刻，查看北京各区及高速沿线未来一小时的雷达回波。</p>
-      <div className="radar-figure" aria-hidden="true"><span className="radar-orbit"/><span className="radar-sweep"/><i className="echo echo-one"/><i className="echo echo-two"/></div>
+      <small>北京　 /　BJXCN　 ·　2025.07.05</small>
+      <h1>短临降水研判</h1>
+      <p>选择起报时刻，研判未来一小时各区和高速沿线的雷达回波。</p>
     </div>
-    <div className="home-options"><strong>布置值班任务</strong>
+    <div className="home-options"><strong>选择外推模型</strong>
       <label>北京时间 <select value={start} onChange={e=>setStart(e.target.value)}>{Array.from({length:12},(_,i)=>{
         const t=213+i*6;const v="0"+Math.floor(t/60)+":"+String(t%60).padStart(2,"0");return <option key={v}>{v}</option>
       })}</select></label>
@@ -94,9 +70,9 @@ function Welcome({ onSend, disabled }: { onSend: (text: string) => void; disable
       <label>复核名额 <select value={limit} onChange={e=>setLimit(+e.target.value)}>{Array.from({length:9},(_,i)=><option key={i} value={i+1}>{i+1} 个</option>)}</select></label>
     </div>
     <div className="scenarios">{scenarios.map((scene,i)=><section key={scene.name}>
-      <small>{scene.model}</small>
+      <small className="model-type"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M2 8 12 3 22 8 12 13Z"/><path d="m2 12 10 5 10-5"/>{i===1&&<path d="m2 16 10 5 10-5"/>}</svg>{i?"双偏振外推":"单变量外推"}</small>
       <h2>{scene.name}</h2>
-      <p>{i?"dBZ、KDP、ZDR → dBZ":"组合反射率 → 演示 dBZ"}</p>
+      <p>{i?"2 km 高度 · dBZ、KDP、ZDR → dBZ":"组合反射率 → 演示 dBZ"}</p>
       <p>{scene.frames}</p>
       <div><small>起报 {start}</small>
       <button className="scenario" disabled={disabled} onClick={()=>onSend("用 "+scene.name+" 从 "+start+" 开始北京值班，未来 "+minutes+" 分钟优先复核 "+limit+" 个区域。")}>开始演练　→</button></div>
@@ -160,7 +136,12 @@ function Answer({ event, send }: { event: ChatEvent; send?:(s:string)=>void }) {
   );
 }
 
-export default function Chat() {
+export default function Page() {
+  return <Access>{(user,exit)=><Chat key={user} user={user} exit={exit}/>}</Access>;
+}
+
+function Chat({user,exit}:{user:string;exit:()=>void}) {
+  const activeKey = "nowcast-active:"+user;
   const [session, setSession] = useState<string>();
   const dialog = useRef<HTMLDialogElement>(null);
   const [editing,setEditing] = useState<Conversation>();
@@ -184,13 +165,17 @@ export default function Chat() {
   const followScroll = useRef(true);
 
   useEffect(() => {
-    const entries = readHistory();
-    const active = localStorage.getItem(activeKey);
-    const stored = entries.find(entry=>entry.id===active)?.mode === "live" ? undefined : active ?? undefined;
-    setHistory(stored && !entries.some((entry) => entry.id === stored) ? [{ id: stored, title: untitled }, ...entries] : entries);
-    currentSession.current = stored;
-    setSession(stored);
-  }, []);
+    const controller=new AbortController();
+    request<Conversation[]>("/api/conversations",{signal:controller.signal}).then(entries=>{
+      if(controller.signal.aborted || submitLock.current || currentSession.current) return;
+      const active = localStorage.getItem(activeKey);
+      const stored = entries.find(e=>e.id===active && e.mode!=="live")?.id;
+      setHistory(entries);
+      currentSession.current=stored;
+      setSession(stored);
+    }).catch(()=>{if(!controller.signal.aborted)setError("无法读取历史对话，请刷新重试。")});
+    return ()=>controller.abort();
+  }, [activeKey]);
 
   useEffect(() => {
     if (!session) return;
@@ -216,7 +201,6 @@ export default function Chat() {
             setHistory((entries) => {
               const updated = entries.map((entry) => entry.id === session && !entry.renamed && entry.title === untitled
                 ? { ...entry, title: firstPrompt.text } : entry);
-              localStorage.setItem(historyKey, JSON.stringify(updated));
               return updated;
             });
           }
@@ -226,7 +210,6 @@ export default function Chat() {
         if ((failure as { status?: number }).status === 404) {
           setHistory((entries) => {
             const updated = entries.filter((entry) => entry.id !== session);
-            localStorage.setItem(historyKey, JSON.stringify(updated));
             return updated;
           });
           select(undefined);
@@ -311,7 +294,6 @@ export default function Chat() {
         : {method:"PATCH",body:JSON.stringify({title:title.trim()})});
       const updated = deleting ? history.filter(e=>e.id!==id)
         : history.map(e=>e.id===id ? {...e,title:title.trim(),renamed:true} : e);
-      localStorage.setItem(historyKey, JSON.stringify(updated));
       setHistory(updated);
       if (deleting && currentSession.current===id) select(undefined);
       dialog.current?.close();
@@ -337,8 +319,7 @@ export default function Chat() {
         select(id);
         const entry: Conversation = { id, title: text, mode: "beijing" };
         setHistory((entries) => {
-          const updated = [entry, ...entries].slice(0, 30);
-          localStorage.setItem(historyKey, JSON.stringify(updated));
+          const updated = [entry, ...entries];
           return updated;
         });
       }
@@ -368,7 +349,7 @@ export default function Chat() {
     <div className="application">
       {showHistory && <button className="scrim" aria-label="关闭对话历史" onClick={() => setShowHistory(false)} />}
       <aside className={`sidebar ${showHistory ? "sidebar-open" : ""}`} aria-label="对话历史">
-        <div className="brand"><RadarMark /><div><strong>Nowcast</strong><span>交通防汛演练</span></div></div>
+        <div className="brand"><RadarMark /><div><strong>Nowcast</strong><span>交通防汛研判系统</span></div></div>
         <button className="new-chat" disabled={sending} onClick={() => select(undefined)}>
           <span aria-hidden="true">＋</span> 新建对话
         </button>
@@ -383,6 +364,10 @@ export default function Chat() {
               disabled={sending} onClick={()=>manage(entry)}>···</button>
           </div>)}
         </nav>}
+        <div className="operator"><span>{user.slice(0,1).toUpperCase()}</span>
+          <div><b>{user}</b><small>值班账号</small></div>
+          <button type="button" onClick={exit} aria-label="退出登录" title="退出登录">退出</button>
+        </div>
       </aside>
       <dialog className="chat-dialog" ref={dialog} aria-labelledby="manage-title"
         onCancel={e=>{if(saving)e.preventDefault();}}>
@@ -409,7 +394,7 @@ export default function Chat() {
         <header className="toolbar">
           <div className="toolbar-title">
             <button className="menu-toggle" aria-label="打开对话历史" aria-expanded={showHistory} onClick={() => setShowHistory(true)}>☰</button>
-            <span>{selected?.title ?? "新对话"}</span>
+            <span>{selected?.title ?? "值班工作台"}</span>
           </div>
           <div className="toolbar-context">
             {(bj||speed>0) && <select className="speed" value={speed} aria-label="模拟时钟" onChange={e=>setSpeed(+e.target.value)}>
