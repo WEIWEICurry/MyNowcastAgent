@@ -6,6 +6,7 @@ import unittest
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from tests import login_operator
 
 from backend.main import create_app
 from backend.settings import Settings
@@ -27,6 +28,7 @@ class ConversationTests(unittest.TestCase):
             config = Settings(Path(tmp), None, None, "", None, "")
             app = create_app(config)
             with TestClient(app) as client:
+                login_operator(client)
                 def create():
                     return "/api/conversations/" + client.post("/api/conversations").json()["conversation_id"]
                 chat, other = create(), create()

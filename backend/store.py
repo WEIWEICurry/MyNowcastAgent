@@ -29,6 +29,13 @@ class Store:
         with self.connect() as db:
             db.executescript("""
                 PRAGMA journal_mode=WAL;
+                CREATE TABLE IF NOT EXISTS operators (
+                    name TEXT PRIMARY KEY, salt BLOB NOT NULL, digest BLOB NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sessions (
+                    id BLOB PRIMARY KEY, name TEXT NOT NULL REFERENCES operators(name), expires REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS login_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, stamp REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS conversations (
                     id TEXT PRIMARY KEY, context TEXT NOT NULL DEFAULT '{}'
                 );
@@ -37,6 +44,7 @@ class Store:
                     text TEXT NOT NULL, phase TEXT NOT NULL DEFAULT 'new', work TEXT,
                     created REAL NOT NULL, retry_at REAL NOT NULL DEFAULT 0
                 );
+                CREATE INDEX IF NOT EXISTS conversation_turns ON turns(conversation, created);
                 CREATE UNIQUE INDEX IF NOT EXISTS single_active_turn
                     ON turns(conversation) WHERE phase <> 'done';
                 CREATE TABLE IF NOT EXISTS events (
@@ -48,6 +56,18 @@ class Store:
 
             if "title" not in {r["name"] for r in db.execute("PRAGMA table_info(conversations)")}:
                 db.execute("ALTER TABLE conversations ADD COLUMN title TEXT")
+
+            if "owner" not in {r["name"] for r in db.execute("PRAGMA table_info(conversations)")}:
+                db.execute("ALTER TABLE conversations ADD COLUMN owner TEXT REFERENCES operators(name)")
+
+    def history(self, owner):
+        with self.connect() as db:
+            return [dict(row) for row in db.execute("""
+                SELECT id, json_extract(context,'$.mode') AS mode, title IS NOT NULL AS renamed,
+                       coalesce(title, (SELECT substr(text,1,80) FROM turns WHERE conversation=c.id
+                                         ORDER BY created LIMIT 1), '未命名对话') AS title
+                FROM conversations c WHERE owner=? ORDER BY rowid DESC
+            """, (owner,))]
 
     def rename(self, conversation, title):
         with self.connect() as db:
@@ -84,10 +104,10 @@ class Store:
         finally:
             db.close()
 
-    def create(self, mode="replay"):
+    def create(self, mode="replay", owner=None):
         conversation = uuid4().hex
         with self.connect() as db:
-            db.execute("INSERT INTO conversations (id, context) VALUES (?, ?)", (conversation, encode({"mode": mode})))
+            db.execute("INSERT INTO conversations (id, context, owner) VALUES (?, ?, ?)", (conversation, encode({"mode": mode}), owner))
         return conversation
 
     def enqueue(self, conversation, turn, text):
