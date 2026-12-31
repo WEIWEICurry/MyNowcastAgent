@@ -10,6 +10,7 @@ import subprocess
 import sys
 from time import time
 
+import beijing
 from config import model_paths, read_settings
 from registry import MODELS, validate_window
 
@@ -79,8 +80,11 @@ def get_status(job):
 
 def submit(request):
     validate_request(request)
-    JOBS.mkdir(mode=0o700, exist_ok=True)
     job = JOBS / request["job_id"]
+    if request["case_id"] == beijing.CASE:
+        beijing.check_output(JOBS)
+        beijing.check_output(job)
+    JOBS.mkdir(mode=0o700, exist_ok=True)
     with (JOBS / "submit.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if (job / "request.json").exists() and read_json(job / "request.json") != request:

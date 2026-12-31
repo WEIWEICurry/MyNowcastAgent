@@ -40,7 +40,7 @@ class RenameConversation(BaseModel):
 
 
 class CreateConversation(BaseModel):
-    mode: Literal["live", "replay"] = "replay"
+    mode: Literal["live", "replay", "beijing"] = "replay"
 
 
 def create_app(settings=None, transport=None, analyst=None, weather=None):

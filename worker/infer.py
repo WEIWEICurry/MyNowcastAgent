@@ -65,14 +65,33 @@ def forecast_cikm(case, model, cutoff, torch, np, paths):
     return predict_msdimnet(predictor, inputs, torch), raw[-1], np.ones((101, 101), dtype=bool), threshold
 
 
-def forecast_sarpolnet(case, model, cutoff, threshold_dbz, torch, np, paths):
+def run_sar(model, torch, paths, inputs, mask):
     sys.path.insert(0, str(paths["code"]))
     from evaluation.evaluate_simvp import configure_fp32
-    from training.dataset import NJUCPOLTaskDataset
     from training.train_simvp import model_from_config
     from training import train_simvp
-
     configure_fp32()
+    progress("loading SARPolNet weights")
+    checkpoint = torch.load(paths["weights"], map_location="cpu", weights_only=False)
+    config = checkpoint["config"]
+    if (
+        checkpoint["checkpoint_role"] != "best" or checkpoint["epoch"] + 1 != 25
+        or config["task"] != {"input_channels": model["channels"], "target_channels": ["dBZ"]}
+    ):
+        raise ValueError("SARPolNet 权重或通道与冻结清单不匹配")
+    predictor = model_from_config(config).cuda().float().eval()
+    predictor.load_state_dict(checkpoint["model"], strict=True)
+    batch = torch.from_numpy(inputs[None]).cuda()
+    forecast = getattr(train_simvp, "forecast", None)
+    progress("forecasting SARPolNet")
+    with torch.inference_mode(), torch.autocast("cuda", enabled=False):
+        output = predictor(batch) if forecast is None else forecast(predictor, batch, torch.from_numpy(mask[None]))
+    return output
+
+
+def forecast_sarpolnet(case, model, cutoff, threshold_dbz, torch, np, paths):
+    sys.path.insert(0, str(paths["code"]))
+    from training.dataset import NJUCPOLTaskDataset
     dataset = NJUCPOLTaskDataset(paths["data"], "test", model["channels"], ["dBZ"])
     try:
         end = case["start"] + cutoff
@@ -88,22 +107,8 @@ def forecast_sarpolnet(case, model, cutoff, threshold_dbz, torch, np, paths):
             raise ValueError("SARPolNet 观测不完整，至少一帧缺少必需变量")
         inputs = (raw - dataset.input_mean) / dataset.input_std
         inputs = np.where(mask, inputs, 0).astype(np.float32)
-        progress("loading SARPolNet weights")
-        checkpoint = torch.load(paths["weights"], map_location="cpu", weights_only=False)
-        config = checkpoint["config"]
-        if (
-            checkpoint["checkpoint_role"] != "best" or checkpoint["epoch"] + 1 != 25
-            or config["task"] != {"input_channels": model["channels"], "target_channels": ["dBZ"]}
-        ):
-            raise ValueError("SARPolNet 权重或通道与冻结清单不匹配")
-        predictor = model_from_config(config).cuda().float().eval()
-        predictor.load_state_dict(checkpoint["model"], strict=True)
-        batch = torch.from_numpy(inputs[None]).cuda()
-        forecast = getattr(train_simvp, "forecast", None)
-        progress("forecasting SARPolNet")
-        with torch.inference_mode(), torch.autocast("cuda", enabled=False):
-            output = predictor(batch) if forecast is None else forecast(predictor, batch, torch.from_numpy(mask[None]))
-            predicted = dataset.inverse_transform_targets(output)[0, :, 0].cpu().numpy()
+        output = run_sar(model, torch, paths, inputs, mask)
+        predicted = dataset.inverse_transform_targets(output)[0, :, 0].cpu().numpy()
         return predicted, raw[-1, 0], mask[-1, 0], threshold_dbz
     finally:
         dataset.close()
@@ -130,7 +135,11 @@ def main():
     progress("checking CUDA")
     if not torch.cuda.is_available():
         raise RuntimeError("远程 CUDA 不可用")
-    if args.model == "forecast_cikm_dbz":
+    import beijing
+    if args.case == beijing.CASE:
+        beijing.check_output(args.output)
+        result = (*beijing.forecast(args.model, model, args.cutoff, torch, np, paths, sys.modules[__name__]), args.threshold)
+    elif args.model == "forecast_cikm_dbz":
         result = forecast_cikm(case, model, args.cutoff, torch, np, paths)
     else:
         result = forecast_sarpolnet(case, model, args.cutoff, args.threshold, torch, np, paths)
@@ -145,10 +154,10 @@ def main():
         "cutoff": args.cutoff,
         "horizon": model["horizon"],
         "version": model["version"],
-        "unit": model["unit"],
+        "unit": "dBZ" if args.case == beijing.CASE else model["unit"],
         "elapsed_seconds": round(monotonic() - started, 3),
         "artifact": artifact.name,
-        **build_evidence(predicted, observed, mask, args.cutoff, threshold),
+        **build_evidence(predicted, observed, mask, args.cutoff, threshold, dbz=args.case == beijing.CASE),
     }
     temporary = args.output / "result.tmp"
     temporary.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False), encoding="utf-8")

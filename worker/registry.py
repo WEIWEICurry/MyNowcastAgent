@@ -21,7 +21,15 @@ def compatible(case, model):
     )
 
 
+CASE_DOMAINS["BJX-0705"] = "BJXCN"
+DATASETS["BJXCN"] = {"frame_interval_minutes": 6}
+
+
 def validate_window(model_id, case_id, cutoff):
+    if case_id == "BJX-0705":
+        if not 10 <= cutoff <= 21:
+            raise ValueError("outside BJX replay")
+        return {"domain":"BJXCN"}, MODELS[model_id]
     case, model = CASES[case_id], MODELS[model_id]
     if not compatible(case, model) or not model["history"] <= cutoff <= case["frames"]:
         raise ValueError("个例与模型不兼容，或观测窗口超出范围")

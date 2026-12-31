@@ -1,8 +1,6 @@
 # 短临雷达回波风险研判 Agent
 
-项目的核心是用两套自研模型回答未来一小时的雷达回波研判问题。现有历史回放模拟观测逐帧到达，由远程服务器调用与个例匹配的雷达模型做滚动外推。项目也可通过中文对话查和风天气、比较户外出发时段。FastAPI 和 LangGraph 负责会话与任务调度。
-
-现有版本见 [项目简介](INTRODUCTION.md) 和 [天气 Agent 设计](docs/weather-agent.md)。
+默认工作台使用北京 BJXCN 历史雷达观测，服务于交通防汛演练。用 MS_DIMNet 和 SARPolNet 现有权重进行跨域外推，按行政区、部分高速路段或网格复核未来一小时的强回波。详见 [北京演练与验证记录](docs/beijing.md) 和 [简介](INTRODUCTION.md)。
 
 **第五章研判工作台** 面向交通防汛值班，利用两套雷达模型生成、更新和核查重点复核清单。详见 [产品需求与工作台设计](docs/chapter-5-product.md) 和 [第五章写作与功能测试方案](docs/chapter-5-evaluation.md)。
 
@@ -10,7 +8,7 @@
 
 需要 Python 3.11 或以上、Node.js 22、Windows OpenSSH 和已经配置好的服务器 SSH 登录。工作目录使用本项目根目录。部署账户和主机身份应与已经核对的 SSH 配置一致。
 
-1. 在项目根目录的 `.env` 配置需要使用的服务。真实天气使用 `NOWCAST_QWEATHER_HOST` 与 `NOWCAST_QWEATHER_API_KEY`。从和风天气控制台复制完整的专属域名，例如 `h2a9cf3mhs.xy.qweatherapi.com`，可带 `https://`，无需添加接口路径。DeepSeek 使用 `NOWCAST_LLM_API_KEY`，默认模型为 `deepseek-v4-flash`。已有环境变量优先。修改后重启 FastAPI。
+1. 在项目根目录的 `.env` 配置需要使用的服务。北京演练无需和风天气。仅旧版天气接口使用 `NOWCAST_QWEATHER_HOST` 与 `NOWCAST_QWEATHER_API_KEY`。从和风天气控制台复制完整的专属域名，例如 `h2a9cf3mhs.xy.qweatherapi.com`，可带 `https://`，无需添加接口路径。DeepSeek 使用 `NOWCAST_LLM_API_KEY`，默认模型为 `deepseek-v4-flash`。已有环境变量优先。修改后重启 FastAPI。
 2. 在第一个 PowerShell 窗口启动后端。
 
    ```powershell
@@ -35,7 +33,15 @@
 
 会话索引仍保存在当前浏览器。后端 PATCH 和 DELETE 使用同一个 /api/conversations/{id} 地址。删除会清理本地会话、消息、交班快照及关联的 LangGraph 检查点，无法在应用中撤销。远端推理文件和已有备份保留。
 
-## 交通防汛值班演练
+## 北京交通防汛演练
+
+先完成下方远程部署。选择北京时间 03:33 和任一模型，或输入“海淀区未来一小时会下雨吗”。追问“京藏高速沿线呢”，点击切换模型可在同一时刻重新起报。发送“推进一帧”取得下一轮观测，或“跳转到 04:03”。播放雷达图仅改变查看时刻。自动推进按每轮完成后的等待时间计时，关闭页面即停止自动提交。
+
+新会话使用 API 模式 beijing。以下旧场景仅供已有会话和显式 replay、live 模式回归。
+
+<details>
+<summary>旧数据集、公共天气和历史演示</summary>
+
 
 升级时先更新本地后端并重启，再同步部署远端 Worker 的 catalog.json、infer.py、evidence.py 和 verify_initial.py。若原 Worker 已按本仓库部署，可以重复执行下方部署脚本并省略 -SettingsFile，沿用远端现有配置。已有 36×36 图层继续标为旧版块峰值，缺少分区的历史产物需要重新起报。命令“开始回放 CIKM-001”仍返回原有全图报告，可继续输入“优先复核清单”进入分区视图。
 
@@ -64,19 +70,23 @@ RadarCIKM 首次回放以初始五帧中的正回波第 95 百分位为固定阈
 
 选模核对数据域、变量和预处理条件。RadarCIKM 单通道回波走 MS_DIMNet，输出归一化回波。NJU-CPOL 的 dBZ、KDP、ZDR 配准序列走 SARPolNet，输出物理单位 dBZ。地面降雨结论还需要降水观测或经校准的估计。 [NOAA 反射率说明](https://www.noaa.gov/jetstream/reflectivity)
 
+</details>
+
 ## 远程部署与复核
 
 将 `worker/settings.example.json` 复制为 `worker/settings.json`，填入两套模型的解释器、源码、权重与数据路径。部署后在本机的 `.env` 配置 `NOWCAST_SSH_HOST` 和 `NOWCAST_WORKER_PATH`。任务产物写入 Worker 的 `jobs`。
 
 ```powershell
-.\scripts\Deploy-Worker.ps1 -Target radar-user@example.invalid -Folder /home/radar-user/.local/share/nowcast-agent -SettingsFile worker/settings.json
+.\scripts\Deploy-Worker.ps1 -Target radar-user@example.invalid -Folder /data/qiansen/nowcast-agent -SettingsFile worker/settings.json
 ```
 
 服务器默认使用 GPU 1，推理超时为 900 秒，可在 `settings.json` 调整。任务目录保存请求、状态、推理日志、结构化证据和 `forecast.npz`。本地会话和 LangGraph 检查点保存在 `.state`。个例和权重与研究时的数据及原模型流程配套，模型权重和雷达数据需自行提供。
 
 MS_DIMNet 需要 `nowcast` 环境、已评估的 `ckpt-26640.pt` 和配套的 `cikm.h5`。Worker 从 `test/sample_1` 等已登记序列加载当前窗口，复用原项目的中心补边、归一化和 EMA 推理，统计前裁回 101×101 的有效网格。一次回放只读取同一个 15 帧样本，当前观测截止帧之后的帧不进入推理。部署本次版本时请同步更新 Python 后端和 GPU Worker。
 
-在服务器的 Worker 目录可以用对应模型环境执行 `python verify_initial.py cikm jobs/<任务编号>/forecast.npz` 复算 `CIKM-001` 首次起报。SARPolNet 的复核使用 `sarpolnet` 参数和该模型环境。滚动起报可分别检查 CIKM 截止第 5、6 帧以及 NJU-CPOL 截止第 10、11 帧。
+北京模式请将 NOWCAST_WORKER_PATH 设为 /data/qiansen/nowcast-agent/dispatch.py。模型环境需有 h5py，部署升级时可省略 -SettingsFile 以保留已有设置。
+
+以下为旧个例回归记录。在服务器的 Worker 目录可以用对应模型环境执行 `python verify_initial.py cikm jobs/<任务编号>/forecast.npz` 复算 `CIKM-001` 首次起报。SARPolNet 的复核使用 `sarpolnet` 参数和该模型环境。滚动起报可分别检查 CIKM 截止第 5、6 帧以及 NJU-CPOL 截止第 10、11 帧。
 
 `CIKM-001` 已通过 Agent 对话实测首次起报和推进一帧。两次均生成 10 帧预报，滚动结果对齐了 9 个共同目标帧。首窗有效网格输出为 `10 × 101 × 101`，使用原项目 CIKM 加载器复算的最大绝对差为 `0.0`。
 
