@@ -402,9 +402,8 @@ class Agent:
         if work.get("task"):
             if continues and context.get("duty"):
                 updated["duty"] = context["duty"]
-            answer = duty.respond(updated, work["task"], self.settings, self.analyst, state["turn"]["text"], True)
-            if bj:
-                answer = beijing.enrich(answer,work["task"],self.settings)
+            responder = beijing.respond if bj else duty.respond
+            answer = responder(updated, work["task"], self.settings, self.analyst, state["turn"]["text"], True)
         else:
             answer = reply_from_facts(
                 evidence, result, question["text"] if question else state["turn"]["text"],

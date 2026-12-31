@@ -459,7 +459,8 @@ export default function Chat() {
                 }} />
               <div className="composer-actions">
                 <div className="quick-actions">
-                    <button type="button" onClick={() => void send("未来半小时优先复核哪两个区域？")} disabled={busy}>优先复核清单</button>
+                    <button type="button" onClick={() => void send("未来半小时优先复核哪两个行政区？")} disabled={busy}>优先复核清单</button>
+                    {bj&&<button type="button" onClick={()=>void send("哪些高速路段优先复核？")} disabled={busy}>高速路段</button>}
                     <button type="button" onClick={() => void send("有哪些可用个例？")} disabled={busy}>查看模拟时间</button>
                     {latest && <button type="button" onClick={() => void send("推进一帧")} disabled={busy}>推进一帧 <span aria-hidden="true">→</span></button>}
                 </div>
